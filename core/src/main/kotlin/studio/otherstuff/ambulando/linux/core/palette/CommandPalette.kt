@@ -58,7 +58,8 @@ object CommandPalette {
                 add(PaletteEntry("panel:close", "Close thread panel", PaletteKind.Command, PaletteAction.CloseThreadPanel))
                 add(command("panel:toggle", if (shell.preferences.panelCollapsed) "Show thread panel" else "Collapse thread panel", ShellCommand.TogglePanel))
             }
-            if (session.tabs.isNotEmpty() && session.chat != null) add(command("tab:close", "Close tab", ShellCommand.CloseTab))
+            // Close tab acts only while the tab strip is on screen (see AppController), so it is offered only then.
+            if (session.tabs.isNotEmpty() && session.chat != null && shell.route == Route.Section(AppSection.Chat)) add(command("tab:close", "Close tab", ShellCommand.CloseTab))
             if (session.tabs.size > 1) {
                 add(command("tab:next", "Next tab", ShellCommand.NextTab))
                 add(command("tab:previous", "Previous tab", ShellCommand.PreviousTab))

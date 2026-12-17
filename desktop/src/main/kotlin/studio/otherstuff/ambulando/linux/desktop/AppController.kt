@@ -99,6 +99,8 @@ class AppController(
      */
     fun dispatch(command: ShellCommand) {
         val chatShown = _state.value.route == Route.Section(AppSection.Chat)
+        // The palette is modal: window-level tab shortcuts must not change the tabs behind it.
+        if (_state.value.palette != null && command.actsOnTabs()) return
         when (command) {
             is ShellCommand.CycleFocus -> return
             // Lock seals the session at once; the reducer then closes the palette, which lists channels.
@@ -121,6 +123,11 @@ class AppController(
         _state.value = after
         if (after.preferences != before.preferences) pendingSaves.trySend(after.preferences)
         if (after.route == Route.Diagnostics && before.route != Route.Diagnostics) refreshDiagnostics()
+    }
+
+    private fun ShellCommand.actsOnTabs() = when (this) {
+        ShellCommand.NextTab, ShellCommand.PreviousTab, ShellCommand.CloseTab, is ShellCommand.SelectTab, is ShellCommand.MoveTab -> true
+        else -> false
     }
 
     /** The palette lists workspace content, so it is never offered over a locked or unreadable identity. */

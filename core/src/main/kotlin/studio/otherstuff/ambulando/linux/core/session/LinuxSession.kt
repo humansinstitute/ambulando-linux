@@ -3,6 +3,7 @@ package studio.otherstuff.ambulando.linux.core.session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import studio.otherstuff.ambulando.core.chat.MentionCodec
 import studio.otherstuff.ambulando.core.chat.catchUpChannel
 import studio.otherstuff.ambulando.core.chat.refreshThread
@@ -1087,8 +1089,13 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
      */
     private fun command(showWorking: Boolean = true, whileSealed: Boolean = false, block: suspend () -> Unit): Job {
         val issued = epoch
-        return scope.launch {
+        // Undispatched: the lane request is made on the caller's thread, so commands run in the order they were
+        // issued (the mutex is fair). A plain launch on a multi-threaded dispatcher let two quick commands, such as
+        // two tab switches, reach the lane in either order, so the last request did not always win. The yield
+        // moves the work off the caller's thread (the UI thread) once the place in the queue is held.
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lane.withLock {
+                yield()
                 if (epoch != issued || (!whileSealed && sealed)) return@withLock
                 val me = currentCoroutineContext().job
                 running = me

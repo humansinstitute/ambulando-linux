@@ -1,5 +1,6 @@
 package studio.otherstuff.ambulando.linux.core.palette
 
+import studio.otherstuff.ambulando.linux.core.AppSection
 import studio.otherstuff.ambulando.linux.core.Route
 import studio.otherstuff.ambulando.linux.core.ShellCommand
 import studio.otherstuff.ambulando.linux.core.ShellState
@@ -43,7 +44,7 @@ class CommandPaletteTest {
     private fun titles(entries: List<PaletteEntry>) = entries.map { it.title }
 
     @Test fun listsTabsChannelsWorkspacesAndRealCommands() {
-        val entries = CommandPalette.entries(ShellState(), open)
+        val entries = CommandPalette.entries(ShellState(route = Route.Section(AppSection.Chat)), open)
         val t = titles(entries)
         assertEquals(listOf("#general", "#design"), t.take(2))
         assertTrue("#design" in t && "Ana" in t, "channels and direct messages: $t")
@@ -71,6 +72,14 @@ class CommandPaletteTest {
         val single = open.copy(tabs = open.tabs.take(1), panel = null)
         val t = titles(CommandPalette.entries(ShellState(), single))
         assertFalse("Next tab" in t || "Close thread panel" in t || "Back" in t, "$t")
+    }
+
+    /** Review finding: Close tab acts only while the tab strip is on screen, so it is offered only then. */
+    @Test fun closeTabIsOfferedOnlyWhereItWorks() {
+        val chatShown = ShellState(route = Route.Section(AppSection.Chat))
+        assertTrue("Close tab" in titles(CommandPalette.entries(chatShown, open)))
+        assertFalse("Close tab" in titles(CommandPalette.entries(ShellState(route = Route.Settings), open)))
+        assertFalse("Close tab" in titles(CommandPalette.entries(ShellState(route = Route.Home), open)))
     }
 
     @Test fun filteringMatchesInOrderAndRanksPrefixesFirst() {

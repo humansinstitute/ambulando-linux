@@ -336,6 +336,29 @@ class WorkspaceUiTest {
         assertEquals(SampleIds.DESIGN, session.state.value.chat?.channelId)
     }
 
+    /** Review finding: the palette is modal, so window-level tab shortcuts must not act on the tabs behind it. */
+    @Test
+    fun theOpenPaletteIsModalSoTabShortcutsDoNothingBehindIt() {
+        signedInAtGeneral()
+        session.openChannel(SampleIds.DESIGN, newTab = true)
+        await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        val controller = controller()
+        controller.dispatch(studio.otherstuff.ambulando.linux.core.ShellCommand.OpenPalette())
+        assertTrue(controller.state.value.palette != null)
+        listOf(
+            studio.otherstuff.ambulando.linux.core.ShellCommand.NextTab,
+            studio.otherstuff.ambulando.linux.core.ShellCommand.PreviousTab,
+            studio.otherstuff.ambulando.linux.core.ShellCommand.SelectTab(1),
+            studio.otherstuff.ambulando.linux.core.ShellCommand.MoveTab(-1),
+            studio.otherstuff.ambulando.linux.core.ShellCommand.CloseTab,
+        ).forEach { controller.dispatch(it) }
+        runBlocking { delay(1_000) }
+        val after = session.state.value
+        assertEquals(SampleIds.DESIGN, after.chat?.channelId, "the tab in front did not change behind the palette")
+        assertEquals(2, after.tabs.size, "no tab was closed behind the palette")
+        assertEquals(SampleIds.GENERAL, after.tabs.first().key.channelId, "tabs were not moved behind the palette")
+    }
+
     @Test
     fun lockHidesTabsPanelAndPaletteAndUnlockRestoresThem() = runDesktopComposeUiTest(width = 1400, height = 820) {
         val root = signedInAtGeneral()

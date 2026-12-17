@@ -529,8 +529,105 @@ class LinuxSessionTest {
         assertTrue(restored.tabs.isEmpty())
         again.openChannel(SampleIds.GENERAL)
         again.await("General") { it.chat?.channelId == SampleIds.GENERAL && it.tabKeys() == listOf(generalTab) }
-        val saved = WorkspaceLayout.decode(again.runtimes.runtime(boundary)!!.store.reader.state(key))
+        // The tab is shown just before its layout is written, so wait for the write rather than racing it.
+        val store = again.runtimes.runtime(boundary)!!.store
+        withTimeout(10_000) { while (WorkspaceLayout.decode(store.reader.state(key)) == null) delay(20) }
+        val saved = WorkspaceLayout.decode(store.reader.state(key))
         assertEquals(listOf(SampleIds.GENERAL), saved?.tabs?.map { it.channelId })
+    }
+
+    // MARK: M2 independent review: rapid switching, lock mid-switch, panel watchers, draft isolation
+
+    private val deploysTab = TabKey(SampleIds.DEPLOYS, null)
+
+    /** General, Design and Deploys open as tabs, General in front. */
+    private fun threeTabs(): LinuxSession {
+        val s = signedInAtGeneral()
+        s.openChannel(SampleIds.DESIGN, newTab = true)
+        s.await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        s.openChannel(SampleIds.DEPLOYS, newTab = true)
+        s.await("Deploys tab") { it.chat?.channelId == SampleIds.DEPLOYS && it.tabs.size == 3 }
+        s.selectTab(generalTab)
+        s.await("General in front") { it.chat?.channelId == SampleIds.GENERAL && it.conversation.loaded }
+        return s
+    }
+
+    private fun assertOneConsistentFront(state: SessionState) {
+        val chat = state.chat
+        assertNotNull(chat)
+        val fronts = state.tabs.filter { it.active }
+        assertEquals(listOf(TabKey(chat.channelId, chat.threadId)), fronts.map { it.key }, "exactly the open conversation's tab is in front: ${state.tabs}")
+        assertEquals(state.tabs.map { it.key }.distinct(), state.tabs.map { it.key }, "tabs are unique")
+        state.panel?.let { assertEquals(chat.channelId, it.target.channelId, "the panel belongs to the channel in front") }
+    }
+
+    @Test fun rapidTabSwitchingSettlesOnTheLastRequestedTabWithEachDraftKeptWhereItWasTyped(): Unit = runBlocking {
+        val s = threeTabs()
+        val order = listOf(generalTab, designTab, deploysTab)
+        network.stall()
+        // 60 selections and keystrokes issued without waiting for any of them; the network is stalled so each
+        // switch is queued behind the previous one's fetch.
+        repeat(60) { i ->
+            s.selectTab(order[(i + 1) % 3])
+            // The composer shows the conversation in front at the moment the key is pressed.
+            val shown = s.state.value.chat
+            if (shown != null) s.updateDraft("draft for ${shown.channelId}", typedIn = shown)
+        }
+        s.selectTab(designTab)
+        network.release()
+        val settled = s.await("Design settles in front", millis = 90_000) { it.chat?.channelId == SampleIds.DESIGN && it.conversation.loaded && it.tabs.single { t -> t.active }.key == designTab }
+        delay(500)
+        val after = s.state.value
+        assertEquals(SampleIds.DESIGN, after.chat?.channelId, "the last request wins: $settled")
+        assertOneConsistentFront(after)
+        assertEquals(settled.tabs.map { it.key }, after.tabs.map { it.key })
+        // Nothing typed in one conversation ended up in another.
+        for (tab in order) {
+            s.selectTab(tab)
+            val st = s.await("${tab.channelId} in front") { it.chat?.channelId == tab.channelId && it.conversation.loaded }
+            assertTrue(st.draft == "" || st.draft == "draft for ${tab.channelId}", "draft crossed into ${tab.channelId}: '${st.draft}'")
+        }
+    }
+
+    @Test fun lockInTheMiddleOfRapidSwitchingSealsAtOnceAndUnlockReturnsToOneConsistentTab(): Unit = runBlocking {
+        val s = threeTabs()
+        val order = listOf(generalTab, designTab, deploysTab)
+        repeat(40) { i -> s.selectTab(order[(i + 1) % 3]) }
+        s.lock()
+        assertSealed(s.state.value)
+        delay(1_000)
+        assertSealed(s.state.value)
+        s.await("locked") { it.identity == IdentityView.Locked(npub) }
+        assertSealed(s.state.value)
+        s.unlock("4826")
+        val back = s.await("a conversation is in front again") { it.unlocked && it.chat != null && it.conversation.loaded && it.tabs.size == 3 }
+        delay(500)
+        assertOneConsistentFront(s.state.value)
+        assertEquals(setOf(generalTab, designTab, deploysTab), back.tabs.map { it.key }.toSet())
+    }
+
+    @Test fun thePanelBelongsToItsOwnTabAndComesBackLiveWhileTabsSwitchRapidly(): Unit = runBlocking {
+        val s = threeTabs()
+        val root = s.rootWithReplies()
+        s.openThreadPanel(root.threadId!!)
+        s.await("panel") { it.panel?.conversation?.loaded == true }
+        repeat(20) {
+            s.selectTab(designTab)
+            val d = s.await("Design") { it.chat?.channelId == SampleIds.DESIGN }
+            assertNull(s.state.value.panel, "General's panel is not shown beside Design: ${d.panel}")
+            s.selectTab(generalTab)
+        }
+        s.await("General with its panel again") { it.chat?.channelId == SampleIds.GENERAL && it.panel?.target?.threadId == root.threadId && it.panel?.conversation?.loaded == true }
+        // A reply sent from the panel is still there after the tab has been behind another, and delivered once.
+        val panel = s.state.value.panel!!
+        s.updateDraft("panel reply across tabs", panel.target)
+        s.send(panel.target)
+        s.await("panel reply") { st -> st.panel?.conversation?.messages?.any { it.mine && it.body == "panel reply across tabs" } == true }
+        repeat(5) { s.selectTab(deploysTab); s.selectTab(generalTab) }
+        val again = s.await("panel back with the reply") { st -> st.chat?.channelId == SampleIds.GENERAL && st.panel?.conversation?.messages?.any { it.mine && it.body == "panel reply across tabs" } == true }
+        assertEquals(1, again.panel!!.conversation.messages.count { it.body == "panel reply across tabs" })
+        assertEquals(1, tower.messageBodies(SampleIds.STUDIO).count { it == "panel reply across tabs" })
+        assertOneConsistentFront(s.state.value)
     }
 
     @Test fun anItemWaitingForItsSignatureIsDescribedAsWaitingToSend() {
