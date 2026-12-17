@@ -4,6 +4,9 @@ package studio.otherstuff.ambulando.linux.core.session
  * Everything the UI shows about the account, its workspaces and chat. It is
  * read from local state only (the vault file, the catalog and workspace
  * partitions); network work updates those stores and this state follows.
+ *
+ * While the identity is not unlocked this holds only [identity], [keyring],
+ * [notice] and [working]: no workspace, channel, conversation or draft.
  */
 data class SessionState(
     val identity: IdentityView = IdentityView.Loading,
@@ -83,7 +86,11 @@ data class ChatTargetView(
     val channelLabel: String,
     val threadId: String? = null,
     val threadTitle: String? = null,
-)
+) {
+    /** The same channel or thread of the same workspace (labels may differ). */
+    fun sameConversation(other: ChatTargetView): Boolean =
+        workspaceId == other.workspaceId && channelId == other.channelId && threadId == other.threadId
+}
 
 data class ConversationView(
     /** True once the local store has answered for the open conversation (it may still be empty). */
@@ -109,7 +116,15 @@ data class MessageView(
 /** A message written here that the server has not acknowledged yet. */
 data class PendingView(val id: String, val body: String, val state: PendingState, val problem: String?)
 
-enum class PendingState { Locked, Queued, Sending, Retrying, Failed }
+enum class PendingState {
+    /** Saved here and waiting for the outbox to sign and send it (for example while offline). */
+    Waiting,
+    Sending,
+    /** A send failed for a reason that may pass (network); the outbox tries again. */
+    Retrying,
+    /** The server refused it; it stays until the person retries, edits or removes it. */
+    Failed,
+}
 
 data class ResumeOffer(val workspaceId: String, val channelId: String, val channelLabel: String, val threadId: String?)
 

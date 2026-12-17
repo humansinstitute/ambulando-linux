@@ -77,7 +77,6 @@ fun ChatScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, 
             val status = when {
                 state.conversation.fetchProblem != null -> "Could not update: ${state.conversation.fetchProblem}"
                 state.conversation.fetching -> "Updating…"
-                !state.unlocked -> "Locked: showing saved messages"
                 else -> null
             }
             status?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, modifier = Modifier.testTag("chat-status")) }
@@ -144,8 +143,7 @@ private fun MessageRow(message: MessageView, inThread: Boolean, session: LinuxSe
 private fun PendingRow(pending: PendingView, session: LinuxSession) {
     val colors = LocalAmbColors.current
     val label = when (pending.state) {
-        PendingState.Locked -> "Waiting for unlock"
-        PendingState.Queued -> "Queued"
+        PendingState.Waiting -> "Waiting to send"
         PendingState.Sending -> "Sending…"
         PendingState.Retrying -> "Not sent yet; retrying"
         PendingState.Failed -> "Not sent" + (pending.problem?.let { ": $it" } ?: "")
@@ -171,7 +169,8 @@ private fun Composer(state: SessionState, session: LinuxSession) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = state.draft,
-            onValueChange = { session.updateDraft(it) },
+            // The conversation this composer shows: text typed during a switch is kept with it.
+            onValueChange = { session.updateDraft(it, state.chat) },
             label = { Text(if (state.chat?.threadId != null) "Reply" else "Message #${state.chat?.channelLabel.orEmpty()}") },
             modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 200.dp).testTag("composer")
                 .onPreviewKeyEvent { event ->
@@ -183,9 +182,6 @@ private fun Composer(state: SessionState, session: LinuxSession) {
                 },
         )
         Button(onClick = { session.send() }, enabled = canSend, modifier = Modifier.width(96.dp).testTag("send")) { Text("Send") }
-    }
-    if (!state.unlocked) {
-        Text("Unlock to send. Your draft is kept.", color = LocalAmbColors.current.mutedForeground, fontSize = 12.sp)
     }
 }
 

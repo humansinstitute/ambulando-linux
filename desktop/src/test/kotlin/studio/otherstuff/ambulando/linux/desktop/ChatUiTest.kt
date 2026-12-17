@@ -190,11 +190,24 @@ class ChatUiTest {
         }
         waitUntil(timeoutMillis = 10_000) { session.state.value.identity is IdentityView.Locked }
         waitForTag("unlock-pin")
-        assertTrue(sessionKey == null)
+        // Full-screen lock (Mac RootView): no navigation strip, sidebar, channel list or conversation behind it.
+        onNodeWithTag("locked-shell").assertExists()
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("strip").assertDoesNotExist()
+        onNodeWithTag("channel-${SampleIds.GENERAL}").assertDoesNotExist()
+        onNodeWithTag("message-list").assertDoesNotExist()
+        onNodeWithText("Hello Linux, from Ana", substring = true).assertDoesNotExist()
+        waitUntil(timeoutMillis = 10_000) { sessionKey == null }
         onNodeWithTag("unlock-pin").performTextInput("4826")
         onNodeWithTag("unlock-submit").performClick()
         waitUntil(timeoutMillis = 10_000) { session.state.value.identity is IdentityView.Unlocked }
         onNodeWithText("Unlock", substring = false).assertDoesNotExistIfPresent()
+
+        // Unlock returns to the open channel, and it is live again.
+        waitForTag("message-list")
+        onNodeWithTag("channel-${SampleIds.GENERAL}").assertExists()
+        tower.postAsMember(SampleIds.GENERAL, "After unlock, from Ana")
+        waitForText("After unlock, from Ana")
     }
 
     @Test

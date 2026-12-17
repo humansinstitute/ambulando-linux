@@ -65,10 +65,31 @@ fun AmbulandoApp(controller: AppController, focus: FocusRegions) {
             BoxWithConstraints(Modifier.fillMaxSize().background(LocalAmbColors.current.background)) {
                 val widthClass = WidthClass.of(maxWidth.value)
                 LaunchedEffect(widthClass) { controller.dispatch(ShellCommand.WidthChanged(widthClass)) }
-                // Render with the measured width class immediately, so the first frame is already adaptive.
-                Shell(state.copy(widthClass = widthClass), controller, focus)
+                val session by controller.sessionState.collectAsState()
+                val account = controller.session
+                val identity = session.identity
+                when {
+                    // Mac RootView: an existing identity that is locked or unreadable gets a full-screen screen of its
+                    // own, never the workspace shell. Nothing from a workspace is shown or reachable behind it.
+                    account != null && identity is IdentityView.Locked -> LockedShell(focus) { UnlockScreen(session, account, focus) }
+                    account != null && identity is IdentityView.Unavailable -> LockedShell(focus) { IdentityUnavailableScreen(identity, session, account, focus) }
+                    // Render with the measured width class immediately, so the first frame is already adaptive.
+                    else -> Shell(state.copy(widthClass = widthClass), controller, focus)
+                }
             }
         }
+    }
+}
+
+/** The whole window for a locked or unreadable identity: no navigation strip, sidebar or workspace content. */
+@Composable
+private fun LockedShell(focus: FocusRegions, content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().testTag("locked-shell").focusGroup().semantics { paneTitle = "Locked" }
+            .verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 48.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(Modifier.widthIn(max = AmbMetrics.contentMaxWidth)) { content() }
     }
 }
 
@@ -181,10 +202,11 @@ private fun WorkspaceSidebar(state: ShellState, controller: AppController) {
     val colors = LocalAmbColors.current
     val session by controller.sessionState.collectAsState()
     SectionLabel("Workspace", Modifier.padding(horizontal = 12.dp))
-    val active = session.activeWorkspace
+    // Only an unlocked session lists a workspace (the session itself publishes none while locked).
+    val active = session.activeWorkspace?.takeIf { session.unlocked }
     when {
         controller.session == null -> Text("Not available in this build", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = colors.mutedForeground, fontSize = 13.sp)
-        !session.unlocked && session.identity !is IdentityView.Locked ->
+        !session.unlocked ->
             Text("Sign in to connect", Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("sidebar-signed-out"), color = colors.mutedForeground, fontSize = 13.sp)
         active == null -> Text("No workspace open", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = colors.mutedForeground, fontSize = 13.sp)
         else -> Text(active.label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("sidebar-workspace"), color = colors.foreground, fontSize = 13.sp)
@@ -239,8 +261,6 @@ private fun Content(state: ShellState, controller: AppController, focus: FocusRe
                 val gated = account != null && state.route !in setOf(Route.Settings, Route.Diagnostics)
                 when {
                     gated && identity == IdentityView.None -> ImportIdentityScreen(session, account!!, focus)
-                    gated && identity is IdentityView.Locked -> UnlockScreen(session, account!!, focus)
-                    gated && identity is IdentityView.Unavailable -> IdentityUnavailableScreen(identity, session, account!!, focus)
                     gated && session.activeWorkspaceId == null && identity is IdentityView.Unlocked -> AddWorkspaceScreen(session, account!!, focus)
                     else -> when (val route = state.route) {
                         Route.Home -> HomeScreen(controller, focus)

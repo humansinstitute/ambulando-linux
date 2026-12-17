@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  * [profile] and a [purpose]. Nothing here falls back to another store: every
  * failure is reported as [SecretServiceUnavailable].
  *
- * Verified on: Ubuntu 24.04 container with gnome-keyring (see
+ * Verified on: Ubuntu 24.04 container with gnome-keyring, and the Ubuntu
+ * 24.04 sway VM with gnome-keyring 46.1 and a dismissed unlock prompt (see
  * integration/README.md). Not yet verified on Omarchy.
  */
 class SecretService(private val tool: SecretTool, private val profile: String) {
@@ -33,18 +34,38 @@ class SecretService(private val tool: SecretTool, private val profile: String) {
 
     /**
      * Returns the stored bytes, or null when no item exists. Throws
-     * [SecretServiceUnavailable] when the service cannot answer.
+     * [SecretServiceUnavailable] when the service cannot answer, and when the
+     * item exists but stays locked (its unlock prompt was dismissed): a locked
+     * item is never reported as absent, so nothing is created to replace it.
      */
     fun lookup(purpose: String): ByteArray? {
         val result = tool.run(listOf("lookup") + attributes(purpose), stdin = null)
         try {
             if (result.exitCode == 0) {
-                if (result.stdout.isEmpty()) return null
-                return decode(result.stdout)
+                if (result.stdout.isNotEmpty()) return decode(result.stdout)
+            } else if (result.exitCode != 1 || result.stderr.isNotBlank()) {
+                throw SecretServiceUnavailable(result.describe("look up"))
             }
-            // libsecret's tool exits 1 without a message when nothing matches.
-            if (result.exitCode == 1 && result.stderr.isBlank()) return null
-            throw SecretServiceUnavailable(result.describe("look up"))
+        } finally {
+            result.stdout.fill(0)
+        }
+        // libsecret's tool says nothing (exit 1, no message) both when no item matches and when the matching item is in
+        // a locked collection whose unlock prompt was dismissed (Ubuntu 24.04, libsecret 0.21.4). Tell them apart.
+        if (exists(purpose)) throw SecretServiceUnavailable(LOCKED)
+        return null
+    }
+
+    /**
+     * Whether an item exists under [purpose], locked or not. Uses a search that
+     * does not unlock, so no prompt appears; a locked item's secret is not
+     * read, and any output is cleared.
+     */
+    fun exists(purpose: String): Boolean {
+        val result = tool.run(listOf("search") + attributes(purpose), stdin = null)
+        try {
+            if (result.exitCode != 0) throw SecretServiceUnavailable(result.describe("search for"))
+            // Each match is listed on stdout from its object path ("[/1]") onwards; no match prints nothing.
+            return result.stdout.any { !it.toInt().toChar().isWhitespace() }
         } finally {
             result.stdout.fill(0)
         }
@@ -70,12 +91,16 @@ class SecretService(private val tool: SecretTool, private val profile: String) {
         }
     }
 
-    /** Deletes the item under [purpose]. Deleting an absent item succeeds. */
+    /**
+     * Deletes the item under [purpose]. Deleting an absent item succeeds. An
+     * item the service kept (libsecret skips a locked item without a message)
+     * is reported as [SecretServiceUnavailable], never as deleted.
+     */
     fun clear(purpose: String) {
         val result = tool.run(listOf("clear") + attributes(purpose), stdin = null)
         result.stdout.fill(0)
-        if (result.exitCode == 0 || (result.exitCode == 1 && result.stderr.isBlank())) return
-        throw SecretServiceUnavailable(result.describe("delete"))
+        if (result.exitCode != 0 && (result.exitCode != 1 || result.stderr.isNotBlank())) throw SecretServiceUnavailable(result.describe("delete"))
+        if (exists(purpose)) throw SecretServiceUnavailable("The desktop keyring is locked, so the item could not be deleted. It is deleted when the keyring is unlocked.")
     }
 
     /**
@@ -109,6 +134,7 @@ class SecretService(private val tool: SecretTool, private val profile: String) {
         const val ATTR_PROFILE = "ambulando-profile"
         const val ATTR_PURPOSE = "ambulando-purpose"
         private const val PROBE_PURPOSE = "availability-probe"
+        const val LOCKED = "The desktop keyring is locked. Unlock it (or accept its unlock prompt) and try again. Nothing has been replaced."
     }
 }
 

@@ -23,14 +23,25 @@ class SecretServiceTest {
         val calls = mutableListOf<List<String>>()
         var unavailable: String? = null
         var dropStores = false
+        /** The collection is locked and every unlock prompt is dismissed (libsecret 0.21.4 behaviour on Ubuntu 24.04). */
+        var lockedAndDismissed = false
 
         override fun run(arguments: List<String>, stdin: ByteArray?): SecretToolResult {
             calls += arguments
             unavailable?.let { return SecretToolResult(1, ByteArray(0), "secret-tool: $it\n") }
             val command = arguments.first()
             val attributes = arguments.drop(1).filterNot { it.startsWith("--") }
+            if (lockedAndDismissed) return when (command) {
+                // Exit 1 without a message, exactly as for a missing item.
+                "lookup", "clear" -> SecretToolResult(1, ByteArray(0), "")
+                "store" -> SecretToolResult(1, ByteArray(0), "secret-tool: Cannot create an item in a locked collection\n")
+                "search" -> if (attributes in items) SecretToolResult(0, "[/1]\nlabel = x\n".toByteArray(), "secret-tool: Cannot get secret of a locked object\n")
+                    else SecretToolResult(0, ByteArray(0), "")
+                else -> SecretToolResult(2, ByteArray(0), "unknown")
+            }
             return when (command) {
                 "lookup" -> items[attributes]?.let { SecretToolResult(0, it.copyOf(), "") } ?: SecretToolResult(1, ByteArray(0), "")
+                "search" -> if (attributes in items) SecretToolResult(0, "[/1]\nlabel = x\nsecret = redacted\n".toByteArray(), "") else SecretToolResult(0, ByteArray(0), "")
                 "store" -> { if (!dropStores) items[attributes] = stdin!!.copyOf(); SecretToolResult(0, ByteArray(0), "") }
                 "clear" -> { items.remove(attributes); SecretToolResult(0, ByteArray(0), "") }
                 else -> SecretToolResult(2, ByteArray(0), "unknown")
@@ -72,6 +83,60 @@ class SecretServiceTest {
     @Test fun aStoreTheKeyringDidNotKeepFails() {
         val tool = FakeTool().apply { dropStores = true }
         assertFailsWith<SecretServiceUnavailable> { SecretService(tool, "profile-1234").store("vault-secret", "x", byteArrayOf(1, 2)) }
+    }
+
+    /** Review 2, finding 6: a locked keyring whose unlock prompt was dismissed fails closed and nothing replaces its items. */
+    @Test fun aDismissedUnlockPromptIsNeverReadAsAMissingItem() {
+        val tool = FakeTool()
+        val service = SecretService(tool, "profile-1234")
+        service.store(KeyringVaultSecretStore.PURPOSE, "x", byteArrayOf(7, 7))
+        service.store(KeyringSessionKeyStore.PURPOSE, "y", byteArrayOf(8))
+        tool.lockedAndDismissed = true
+
+        val error = assertFailsWith<SecretServiceUnavailable> { service.lookup(KeyringVaultSecretStore.PURPOSE) }
+        assertEquals(SecretService.LOCKED, error.message)
+        // An item that really is absent is still absent, without a prompt.
+        assertNull(service.lookup("never-stored"))
+
+        // Without its marker file, the vault secret store still refuses rather than returning "absent".
+        val vault = KeyringVaultSecretStore(service, File(temp.root, "no-marker"))
+        assertFailsWith<IdentityError.KeychainUnavailable> { vault.read() }
+        // The session store leaves the identity locked (the PIN is asked), and deleting it is not reported as done.
+        val session = KeyringSessionKeyStore(service)
+        assertNull(session.read())
+        assertFailsWith<SecretServiceUnavailable> { session.delete() }
+
+        tool.lockedAndDismissed = false
+        assertContentEquals(byteArrayOf(7, 7), service.lookup(KeyringVaultSecretStore.PURPOSE))
+        assertEquals(2, tool.items.size)
+        // Nothing was stored while it was locked.
+        assertEquals(2, tool.calls.count { it.first() == "store" })
+    }
+
+    @Test fun anIdentityOverALockedKeyringStaysLockedAndIsNotReplaced() {
+        val tool = FakeTool()
+        val dir = temp.newFolder("identity")
+        val keyring = KeyringIdentity(dir) { SecretService(tool, it) }
+        val identity = keyring.identityService()
+        val secret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it); it[0] = 1 }
+        val nsec = studio.otherstuff.ambulando.core.nostr.Bech32.encode("nsec", secret)
+        kotlinx.coroutines.runBlocking {
+            identity.importIdentity(nsec, "4826")
+            val vaultBefore = keyring.vaultFile.readBytes()
+            val itemsBefore = tool.items.mapValues { it.value.copyOf() }
+            tool.lockedAndDismissed = true
+            // A fresh start over the locked keyring: no session, so the PIN is asked; the PIN cannot open the vault.
+            val restarted = KeyringIdentity(dir) { SecretService(tool, it) }.identityService()
+            assertIs<studio.otherstuff.ambulando.core.crypto.IdentityState.Locked>(restarted.refreshAvailability())
+            assertFailsWith<IdentityError.KeychainUnavailable> { restarted.unlock("4826") }
+            assertContentEquals(vaultBefore, keyring.vaultFile.readBytes())
+            assertEquals(itemsBefore.keys, tool.items.keys)
+            itemsBefore.forEach { (k, v) -> assertContentEquals(v, tool.items.getValue(k)) }
+            // Once the keyring is unlocked, the same identity opens with the PIN.
+            tool.lockedAndDismissed = false
+            assertIs<studio.otherstuff.ambulando.core.crypto.IdentityState.Unlocked>(restarted.unlock("4826"))
+        }
+        secret.fill(0)
     }
 
     @Test fun aMissingClientFailsClosedWithInstallAdvice() {
