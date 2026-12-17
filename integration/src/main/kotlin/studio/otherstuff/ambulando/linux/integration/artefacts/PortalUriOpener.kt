@@ -11,15 +11,29 @@ fun interface CommandRunner {
     fun run(command: List<String>): Int?
 
     companion object {
-        val Process = CommandRunner { command ->
+        /**
+         * Runs the command with only the session variables a desktop launcher needs
+         * ([WebKitArtefactHost.ALLOWED_ENV]); nothing else from the app's environment is passed on
+         * to the portal, `xdg-open` or the browser they start.
+         */
+        val Process = processRunner(System.getenv())
+
+        fun processRunner(environment: Map<String, String>) = CommandRunner { command ->
             try {
-                val p = ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                val pb = ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+                pb.environment().clear()
+                pb.environment().putAll(launcherEnvironment(environment))
+                val p = pb.start()
                 p.outputStream.close()
                 if (p.waitFor(10, TimeUnit.SECONDS)) p.exitValue() else { p.destroyForcibly(); null }
             } catch (_: Exception) {
                 null
             }
         }
+
+        /** The session, display and locale variables only, plus `BROWSER`, which `xdg-open` honours. */
+        fun launcherEnvironment(environment: Map<String, String>): Map<String, String> =
+            environment.filter { (k, _) -> k in WebKitArtefactHost.ALLOWED_ENV || k.startsWith("LC_") || k == "BROWSER" }
     }
 }
 

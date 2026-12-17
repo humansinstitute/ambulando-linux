@@ -280,6 +280,36 @@ class ArtefactsControllerTest {
         assertNull(c.state.value.externalOffer)
     }
 
+    @Test fun linkOfferIsWithdrawnWhenItsWindowCloses() {
+        val (c, _, host) = setup()
+        c.await("list") { it.loaded && it.viewer is ViewerAvailability.Available }
+        val a = c.openShown("f1", host)
+        val b = c.openShown("f2", host)
+        a.listener.onEvent(ArtefactHostEvent.NavigationRefused("https://docs.example/a", userGesture = true, newWindow = false))
+        c.await("offer from a") { it.externalOffer?.url == "https://docs.example/a" }
+        // Another window closing leaves a's offer alone.
+        c.close(c.state.value.windows.first { it.fileId == "f2" }.windowId)
+        assertTrue(b.closed)
+        assertNotNull(c.state.value.externalOffer)
+        // The person closes a's viewer window themselves: its exit withdraws the offer.
+        a.listener.onExit(ArtefactHostExit(0, requested = false, lastClosedReason = "window"))
+        c.await("withdrawn") { it.externalOffer == null }
+        c.openExternal()
+        runBlocking { delay(100) }
+        assertTrue(openedLinks.getValue(c).isEmpty(), "a withdrawn offer opens nothing")
+    }
+
+    @Test fun lockWithdrawsALinkOffer() {
+        val (c, _, host) = setup()
+        c.await("list") { it.loaded && it.viewer is ViewerAvailability.Available }
+        val a = c.openShown("f1", host)
+        a.listener.onEvent(ArtefactHostEvent.NavigationRefused("https://docs.example/b", userGesture = true, newWindow = false))
+        c.await("offer") { it.externalOffer != null }
+        sessions.getValue(c).value = session(locked = true)
+        c.await("locked") { it.externalOffer == null && it.windows.isEmpty() }
+        assertTrue(a.closed)
+    }
+
     @Test fun sameArtefactIsNotOpenedTwiceAndWindowsAreBounded() {
         val (c, source, host) = setup()
         c.await("list") { it.loaded && it.viewer is ViewerAvailability.Available }

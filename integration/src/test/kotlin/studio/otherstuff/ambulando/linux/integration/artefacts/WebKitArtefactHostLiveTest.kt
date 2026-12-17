@@ -115,7 +115,32 @@ class WebKitArtefactHostLiveTest {
                 assertEquals("true", p.jsonObject["separate_${ns}_ns"]?.jsonPrimitive?.content, "web process shares the $ns namespace")
             }
             assertEquals("2", p.jsonObject["seccomp"]?.jsonPrimitive?.content, "web process has no seccomp filter")
+            assertEquals("false", p.jsonObject["app_channel_inherited"]?.jsonPrimitive?.content, "web process holds the app's pipes")
         }
+        // The viewer inspected the web process on a blank page before the artefact reached it.
+        val probed = raw["verified_before_content"]?.jsonObject?.get("web_processes")?.jsonArray
+        assertTrue(probed != null && probed.isNotEmpty(), "sandbox not verified before content: ${raw["verified_before_content"]}")
+    }
+
+    @Test fun viewerRefusesWhenTheWebProcessIsNotSandboxed() {
+        requireLive()
+        val wrapper = File(javaClass.getResource("/artefacts/unsandboxed-viewer.py")!!.toURI())
+        val before = sentinelLines()
+        val pb = ProcessBuilder(python, "-I", wrapper.path, helper.path).redirectError(ProcessBuilder.Redirect.INHERIT)
+        pb.environment().clear()
+        pb.environment().putAll(WebKitArtefactHost(helper, python, null).childEnvironment())
+        pb.environment()["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
+        val p = pb.start()
+        p.outputStream.use { it.write((ArtefactHostPolicy.hostSpec("Unsandboxed", probeHtml()).toString() + "\n").toByteArray()) }
+        val out = p.inputStream.bufferedReader().readText()
+        assertTrue(p.waitFor(60, TimeUnit.SECONDS), "viewer did not stop")
+        Thread.sleep(1_500)
+        println("live-unsandboxed " + out.lines().filter { it.isNotBlank() }.joinToString(" | "))
+        val events = out.lines().mapNotNull { ArtefactHostEvent.parse(it) }
+        assertTrue(events.any { it is ArtefactHostEvent.Failed && it.message.contains("sandbox not verified") }, "no refusal: $events")
+        assertTrue(events.contains(ArtefactHostEvent.Closed("sandbox-unverified")), "not closed as unverified: $events")
+        assertTrue(events.none { it == ArtefactHostEvent.Loaded }, "artefact content was shown without a sandbox")
+        assertEquals(before, sentinelLines(), "the unsandboxed run reached the network")
     }
 
     @Test fun unprotectedControlIsDetectedBySentinel() {
@@ -171,7 +196,8 @@ class WebKitArtefactHostLiveTest {
     @Test fun realPointerAndKeyInputReachTheArtefact() {
         requireLive()
         assumeTrue("set AMBULANDO_LIVE_INPUT=xdotool on an X11 display", System.getenv("AMBULANDO_LIVE_INPUT") == "xdotool")
-        val raw = selfTest(12_000) {
+        var linkClick: ArtefactHostEvent? = null
+        val raw = selfTest(14_000) { recorder ->
             Thread.sleep(2_000)
             val id = run("xdotool", "search", "--sync", "--classname", ArtefactHostPolicy.WINDOW_APP_ID).lines().first().trim()
             val geometry = run("xdotool", "getwindowgeometry", "--shell", id).lines().associate { it.substringBefore('=') to it.substringAfter('=') }
@@ -183,9 +209,16 @@ class WebKitArtefactHostLiveTest {
             Thread.sleep(300)
             run("xdotool", "key", "space")
             Thread.sleep(300)
+            // A real click on the probe's fixed HTTPS link in the top-left corner (below any title bar): refused in the viewer, reported as a gesture.
+            run("xdotool", "mousemove", "--window", id, "40", "64", "click", "1")
+            linkClick = recorder.awaitEvent(10) { it is ArtefactHostEvent.NavigationRefused && it.url.startsWith("https://example.invalid/clicked") }
         }
-        println("live-input counter_now=${raw.probe("counter_now")}")
+        println("live-input counter_now=${raw.probe("counter_now")} link=$linkClick")
         assertEquals("4", raw.probe("counter_now"), "two scripted clicks, one real click and one real key press")
+        val click = linkClick as ArtefactHostEvent.NavigationRefused
+        assertTrue(click.userGesture, "a real click must be reported as a user gesture")
+        assertEquals("https://example.invalid/clicked", ArtefactHostPolicy.refused(click.url).offerExternal, "a clicked HTTPS link is offerable")
+        assertEquals("about:blank", raw["uri"]?.jsonPrimitive?.content, "the viewer must stay on the artefact")
     }
 
     private fun run(vararg command: String): String {

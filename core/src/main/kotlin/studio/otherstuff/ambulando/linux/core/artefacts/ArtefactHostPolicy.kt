@@ -23,11 +23,16 @@ object ArtefactHostPolicy {
     const val CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; " +
         "connect-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
 
-    /** Android/sol link and form guard: in-page anchors scroll, everything else is swallowed; `window.open` returns null. */
-    private const val GUARD = "<script>(()=>{const stop=e=>{const l=e.target&&e.target.closest&&e.target.closest('a[href],form');if(l){e.preventDefault();" +
-        "e.stopImmediatePropagation();const h=e.type==='click'&&l.getAttribute('href');if(h&&h[0]==='#'&&h.length>1){let t=null;try{t=document.getElementById(" +
-        "decodeURIComponent(h.slice(1)))}catch{}if(t)t.scrollIntoView({block:'start'})}}};addEventListener('click',stop,true);addEventListener('submit',stop,true);" +
-        "window.open=()=>null;})();</script>"
+    /**
+     * Link and form guard. In-page `#` anchors scroll (as on Android/sol) and forms never submit; `window.open`
+     * returns null. Any other link click is left to the viewer, which refuses the navigation and reports it, so a
+     * clicked HTTPS link can be offered to the browser after confirmation, as the Mac does. Nothing loads in the
+     * viewer either way.
+     */
+    private const val GUARD = "<script>(()=>{addEventListener('click',e=>{const l=e.target&&e.target.closest&&e.target.closest('a[href]');" +
+        "const h=l&&l.getAttribute('href');if(h&&h[0]==='#'){e.preventDefault();e.stopImmediatePropagation();if(h.length>1){let t=null;try{" +
+        "t=document.getElementById(decodeURIComponent(h.slice(1)))}catch{}if(t)t.scrollIntoView({block:'start'})}}},true);" +
+        "addEventListener('submit',e=>{e.preventDefault();e.stopImmediatePropagation()},true);window.open=()=>null;})();</script>"
 
     /** Largest artefact handed to the viewer (the server still validates the File). */
     const val MAX_HTML_BYTES = 8 * 1024 * 1024

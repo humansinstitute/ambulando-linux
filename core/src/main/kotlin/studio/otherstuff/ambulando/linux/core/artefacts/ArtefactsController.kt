@@ -41,7 +41,8 @@ sealed interface ViewerAvailability {
 
 data class ArtefactWindowView(val windowId: String, val fileId: String, val title: String, val versionNumber: Int, val shown: Boolean)
 
-data class ExternalOffer(val url: String, val host: String, val artefactTitle: String)
+/** A clicked HTTPS link waiting for confirmation. It lasts only while the window it came from is open. */
+data class ExternalOffer(val url: String, val host: String, val artefactTitle: String, val windowId: String)
 
 /** Opens a confirmed HTTPS link in the system browser. Returns a problem to show, or null when it was handed over. */
 fun interface ExternalOpener {
@@ -202,7 +203,13 @@ class ArtefactsController(
     fun close(windowId: String) {
         val w = synchronized(lock) { windows[windowId] } ?: return
         w.closing = true
+        withdrawOffer(windowId)
         w.handle.close()
+    }
+
+    /** A link offer never outlives the window it came from. */
+    private fun withdrawOffer(windowId: String) {
+        _state.update { if (it.externalOffer?.windowId == windowId) it.copy(externalOffer = null) else it }
     }
 
     /** Closes every viewer window, for example on app exit. Blocks until each has been asked to close. */
@@ -212,7 +219,7 @@ class ArtefactsController(
 
     private fun closeWindows(@Suppress("UNUSED_PARAMETER") reason: String, which: (OpenWindow) -> Boolean) {
         val targets = synchronized(lock) { windows.values.filter(which).onEach { it.closing = true } }
-        targets.forEach { runCatching { it.handle.close() } }
+        targets.forEach { withdrawOffer(it.id); runCatching { it.handle.close() } }
         if (targets.isNotEmpty()) publishWindows()
     }
 
@@ -257,6 +264,7 @@ class ArtefactsController(
             val w = synchronized(lock) { windows.remove(id) } ?: return
             val expected = w.closing || exit.requested || exit.lastClosedReason == "window"
             if (!expected && (exit.code ?: 1) != 0) notice("The viewer for ${w.title} stopped unexpectedly. Nothing else was affected.")
+            withdrawOffer(id)
             publishWindows()
         }
     }
@@ -266,7 +274,7 @@ class ArtefactsController(
         if (!userGesture || w.boundary != synchronized(lock) { current }) return
         val safe = ArtefactHostPolicy.refused(url).offerExternal ?: return
         val host = runCatching { java.net.URI(safe).host }.getOrNull() ?: return
-        _state.update { it.copy(externalOffer = ExternalOffer(safe, host, w.title)) }
+        _state.update { it.copy(externalOffer = ExternalOffer(safe, host, w.title, w.id)) }
     }
 
     fun dismissExternal() { _state.update { it.copy(externalOffer = null) } }

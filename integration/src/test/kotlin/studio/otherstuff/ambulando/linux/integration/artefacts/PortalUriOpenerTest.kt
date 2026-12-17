@@ -38,6 +38,18 @@ class PortalUriOpenerTest {
         assertTrue(runner.commands.isEmpty())
     }
 
+    @Test fun browserLauncherGetsOnlyTheDesktopSessionEnvironment() {
+        val env = CommandRunner.launcherEnvironment(
+            mapOf(
+                "DISPLAY" to ":0", "WAYLAND_DISPLAY" to "wayland-1", "DBUS_SESSION_BUS_ADDRESS" to "unix:path=/run/user/1/bus",
+                "LC_ALL" to "C.UTF-8", "BROWSER" to "firefox", "HOME" to "/home/person",
+                "AMBULANDO_TOKEN" to "synthetic", "SSH_AUTH_SOCK" to "/tmp/agent", "GNUPGHOME" to "/g", "LD_PRELOAD" to "/x.so",
+                "JAVA_TOOL_OPTIONS" to "-javaagent:x", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" to "1", "AWS_SECRET_ACCESS_KEY" to "synthetic",
+            ),
+        )
+        assertEquals(setOf("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "LC_ALL", "BROWSER", "HOME"), env.keys)
+    }
+
     @Test fun gvariantQuotingEscapesQuotesAndBackslashes() {
         assertEquals("'a\\'b\\\\c'", PortalUriOpener.gvariantString("a'b\\c"))
     }

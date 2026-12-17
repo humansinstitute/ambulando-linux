@@ -33,6 +33,14 @@ class ArtefactHostPolicyTest {
         assertTrue(doc.endsWith("<h1 id=t>Hi</h1><script>document.title='x'</script></body></html>"))
     }
 
+    @Test fun guardKeepsInPageAnchorsAndFormsButLeavesOtherLinksToTheViewer() {
+        val head = ArtefactHostPolicy.document("").substringBefore("<body>")
+        // Only '#' anchors are intercepted on click; every other link reaches the viewer, which refuses and reports it.
+        assertTrue(head.contains("h[0]==='#'){e.preventDefault()"))
+        assertTrue("links must not be swallowed wholesale", !head.contains("closest('a[href],form')"))
+        assertTrue("forms never submit", head.contains("addEventListener('submit',e=>{e.preventDefault()"))
+    }
+
     @Test fun artefactMarkupCannotRemoveTheHeadPolicy() {
         // Whatever the artefact contains comes after our head; the CSP meta is already parsed when it runs.
         val doc = ArtefactHostPolicy.document("</head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">")

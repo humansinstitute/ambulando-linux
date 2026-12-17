@@ -9,7 +9,12 @@ changes, or when the window is closed.
 
 Fail closed: the viewer refuses to show anything if the spec is not protocol 2, if the document does not start
 with the required Content-Security-Policy, if the WebKit content filter cannot be installed, if bubblewrap is
-missing, if the WebKit sandbox has been disabled through the environment, or if the web process ends.
+missing, if the WebKit sandbox has been disabled through the environment, if a blank page shows that the web
+process is not actually sandboxed (own mount, network and PID namespaces, seccomp, no access to the app's
+pipes), or if the web process ends. Every web process is checked again once the artefact has loaded.
+
+The app's pipes are moved to private close-on-exec descriptors before WebKit starts, and standard input and
+output become /dev/null, so WebKit's helper processes never inherit the channel to the app.
 
 Layers (matching the Mac WKWebView host and Android SandboxedHtml):
   nonPersistent data store     -> WebKit.NetworkSession.new_ephemeral(), local storage and databases off
@@ -74,17 +79,43 @@ SETTINGS = {
     "enable-back-forward-navigation-gestures": False,
     "enable-site-specific-quirks": False,
     "media-playback-requires-user-gesture": True,
+    # Console messages must never reach the event channel the app reads.
+    "enable-write-console-messages-to-stdout": False,
 }
 # A setting the running WebKit lacks is only acceptable if it is absent because the feature no longer exists.
 REQUIRED_SETTINGS = {"enable-javascript", "javascript-can-open-windows-automatically", "allow-file-access-from-file-urls",
-                     "allow-universal-access-from-file-urls", "enable-html5-local-storage", "enable-developer-extras"}
+                     "allow-universal-access-from-file-urls", "enable-html5-local-storage", "enable-developer-extras",
+                     "enable-write-console-messages-to-stdout"}
+
+# Namespaces every web process must have to itself, and the seccomp mode it must run in (2 = filter).
+REQUIRED_NAMESPACES = ("mnt", "net", "pid")
+REQUIRED_SECCOMP = "2"
+# The blank page loaded first so the web process can be inspected before any artefact content reaches it.
+BLANK = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>"
+
+# The channel to the app: private descriptors set up by private_channel(); None in --check mode.
+CHANNEL = {"in": None, "out": None}
+
+
+def private_channel():
+    """Moves the app's pipes off fds 0 and 1 so no child (WebKit, bubblewrap) inherits them."""
+    proto_in = os.dup(0)  # os.dup returns non-inheritable (close-on-exec) descriptors
+    proto_out = os.dup(1)
+    null = os.open(os.devnull, os.O_RDWR)
+    os.dup2(null, 0)
+    os.dup2(null, 1)
+    os.close(null)
+    CHANNEL["in"] = proto_in
+    CHANNEL["out"] = os.fdopen(proto_out, "w", buffering=1, encoding="utf-8")
+    sys.stdout = open(os.devnull, "w")  # stray library prints go nowhere
 
 
 def emit(event, **fields):
     fields["event"] = event
     try:
-        sys.stdout.write(json.dumps(fields, separators=(",", ":")) + "\n")
-        sys.stdout.flush()
+        out = CHANNEL["out"] or sys.stdout
+        out.write(json.dumps(fields, separators=(",", ":")) + "\n")
+        out.flush()
     except (BrokenPipeError, OSError):
         os._exit(0)  # the app is gone; nothing to report to
 
@@ -145,7 +176,7 @@ def read_spec():
     """Unbuffered read of the first line, so later command lines stay visible to the GLib stdin watch."""
     buf = b""
     while b"\n" not in buf:
-        chunk = os.read(0, 1 << 16)
+        chunk = os.read(CHANNEL["in"], 1 << 16)
         if not chunk:
             break
         buf += chunk
@@ -179,6 +210,11 @@ class Host:
         self.loaded = False
         self.closed = False
         self.refused = 0
+        # "probe": the blank page is loading; "content": the artefact is loading or shown.
+        self.phase = "probe"
+        # Programmatic loads still to be let through decide-policy (each load_html asks once for about:blank).
+        self.allowed_loads = 0
+        self.verified = None
         self.filter_dir = tempfile.mkdtemp(prefix="ambulando-artefact-filter-")
         self.session = WebKit.NetworkSession.new_ephemeral()
         self.session.connect("download-started", self.on_download)
@@ -217,11 +253,36 @@ class Host:
             self.close("filter-unavailable")  # fail closed: never load unfiltered
             return
         self.ucm.add_filter(content_filter)
-        # base_uri None: the document loads once as about:blank with an opaque origin.
-        self.view.load_html(self.spec["document"], None)
+        # A blank page first: it starts the web process, which is inspected before any artefact content reaches it.
+        self.load(BLANK)
+
+    def load(self, html):
+        self.allowed_loads += 1
+        # base_uri None: the document loads as about:blank with an opaque origin.
+        self.view.load_html(html, None)
+
+    def refuse_unverified(self, problem):
+        emit("error", message=f"web content sandbox not verified: {problem}"[:300])
+        self.close("sandbox-unverified")
 
     def on_load_changed(self, view, load_event):
-        if load_event == self.WebKit.LoadEvent.FINISHED and not self.loaded:
+        if load_event != self.WebKit.LoadEvent.FINISHED or self.closed:
+            return
+        if self.phase == "probe":
+            problem, report = verify_sandbox()
+            if problem:
+                self.refuse_unverified(problem)
+                return
+            self.verified = report
+            self.phase = "content"
+            self.load(self.spec["document"])
+            return
+        if not self.loaded:
+            # Check again with the content in place, in case WebKit started another web process for it.
+            problem, _ = verify_sandbox()
+            if problem:
+                self.refuse_unverified(problem)
+                return
             self.loaded = True
             emit("loaded")
             if self.selftest_ms is not None:
@@ -232,7 +293,9 @@ class Host:
         if kind in (P.NAVIGATION_ACTION, P.NEW_WINDOW_ACTION):
             action = decision.get_navigation_action()
             uri = action.get_request().get_uri() or ""
-            if kind == P.NAVIGATION_ACTION and not self.loaded and uri == "about:blank":
+            if (kind == P.NAVIGATION_ACTION and not self.loaded and self.allowed_loads > 0 and uri == "about:blank"
+                    and not action.is_user_gesture()):
+                self.allowed_loads -= 1
                 decision.use()
                 return True
             self.refused += 1
@@ -293,7 +356,8 @@ class Host:
             probe = json.loads(view.evaluate_javascript_finish(result).to_string())
         except Exception as e:  # noqa: BLE001 - reported, never fatal
             probe = {"error": str(e)[:300]}
-        emit("selftest", probe=probe, uri=view.get_uri(), refused_navigations=self.refused, sandbox=sandbox_report())
+        emit("selftest", probe=probe, uri=view.get_uri(), refused_navigations=self.refused, sandbox=sandbox_report(),
+             verified_before_content=self.verified)
         self.close("selftest-complete")
 
 
@@ -316,15 +380,66 @@ def sandbox_report():
                     break
             if p != me:
                 continue
-            entry = {"parents": chain}
+            entry = {"pid": int(pid), "parents": chain}
             for ns in ("mnt", "net", "pid", "user", "ipc"):
-                entry[f"separate_{ns}_ns"] = os.readlink(f"/proc/{pid}/ns/{ns}") != os.readlink(f"/proc/self/ns/{ns}")
+                try:
+                    entry[f"separate_{ns}_ns"] = os.readlink(f"/proc/{pid}/ns/{ns}") != os.readlink(f"/proc/self/ns/{ns}")
+                except OSError:
+                    entry[f"separate_{ns}_ns"] = None  # unreadable: not verified
             with open(f"/proc/{pid}/status") as f:
                 entry["seccomp"] = next((line.split()[1] for line in f if line.startswith("Seccomp:")), None)
+            entry["app_channel_inherited"] = holds_app_channel(pid)
             out["web_processes"].append(entry)
         except (OSError, ValueError, IndexError):
             continue
     return out
+
+
+def channel_targets():
+    """The /proc link targets ("pipe:[inode]") of the app's pipes."""
+    targets = set()
+    for fd in (CHANNEL["in"], CHANNEL["out"].fileno() if CHANNEL["out"] else None):
+        if fd is not None:
+            try:
+                targets.add(os.readlink(f"/proc/self/fd/{fd}"))
+            except OSError:
+                pass
+    return targets
+
+
+def holds_app_channel(pid):
+    """True if the process holds a descriptor to the app's pipes; None if its descriptors cannot be read."""
+    targets = channel_targets()
+    if not targets:
+        return None
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        return None
+    for fd in fds:
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}") in targets:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def verify_sandbox():
+    """(problem, report): problem is None only when every web process of this viewer is verifiably sandboxed."""
+    report = sandbox_report()
+    processes = report["web_processes"]
+    if not processes:
+        return "no web process found", report
+    for p in processes:
+        for ns in REQUIRED_NAMESPACES:
+            if p.get(f"separate_{ns}_ns") is not True:
+                return f"web process shares or hides its {ns} namespace", report
+        if p.get("seccomp") != REQUIRED_SECCOMP:
+            return "web process has no seccomp filter", report
+        if p.get("app_channel_inherited") is not False:
+            return "web process can reach the app's pipes", report
+    return None, report
 
 
 def main(argv):
@@ -333,6 +448,7 @@ def main(argv):
     selftest_ms = None
     if "--selftest" in argv:
         selftest_ms = max(0, min(60000, int(argv[argv.index("--selftest") + 1])))
+    private_channel()
     unsafe = unsafe_environment()
     if unsafe:
         fail("refusing to start with unsafe environment variables: " + ",".join(unsafe)[:300])
@@ -386,7 +502,7 @@ def main(argv):
                     return
             except (ValueError, AttributeError):
                 continue
-        channel = GLib.IOChannel.unix_new(sys.stdin.fileno())
+        channel = GLib.IOChannel.unix_new(CHANNEL["in"])
         GLib.io_add_watch(channel, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, on_stdin)
         GLib.timeout_add(1000, parent_alive)
 
