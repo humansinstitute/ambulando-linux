@@ -1,6 +1,6 @@
 # Architecture reference
 
-Status: M1B (build 2). The shell, a keyring-backed identity, sign-in to an NStack server, workspace, scope and channel navigation, and chat (read, send, threads, live updates, restart restoration) exist and are tested against an in-process NStack fixture. Nothing has yet been verified against a live server or on a real Omarchy or Ubuntu desktop (see `docs/parity-register.md`).
+Status: M1B (build 3). The shell, a keyring-backed identity, sign-in to an NStack server, workspace, scope and channel navigation, chat (read, send, threads, live updates, restart restoration) and an immediate full-screen Lock exist. They are tested against an in-process NStack fixture and a disposable local NStack, and the keyring and lock screen in an Ubuntu 24.04 sway VM. Nothing has been verified on Omarchy (see `docs/parity-register.md`).
 
 ## Wingman Suite context
 

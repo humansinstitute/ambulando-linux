@@ -37,8 +37,8 @@ bash -n install.sh update.sh packaging/linux/*.sh packaging/linux/tests/*.sh scr
 # A real, throwaway gnome-keyring in a private D-Bus session:
 dbus-run-session -- sh -c 'printf %s throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null;
   AMBULANDO_SECRET_SERVICE_TEST=available ./gradlew --no-daemon :integration:test --tests "*SecretServiceLiveTest*"'
-# No Secret Service at all: every path must fail closed.
-env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY AMBULANDO_SECRET_SERVICE_TEST=absent ./gradlew --no-daemon :integration:test --tests "*SecretServiceLiveTest*"
+# No Secret Service at all: every path must fail closed. Unset XDG_RUNTIME_DIR too where a systemd user bus exists.
+env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR -u DISPLAY AMBULANDO_SECRET_SERVICE_TEST=absent ./gradlew --no-daemon :integration:test --tests "*SecretServiceLiveTest*"
 ```
 
 `install.sh` runs `test` and `:desktop:linuxAppImage` before it installs. `linuxAppImage` fails with a clear message if the JDK has no `jmods`; the JetBrains Runtime bundled with Android Studio is an example. Use `:desktop:run` on such machines. See `packaging/linux/README.md`.
@@ -61,6 +61,14 @@ For build 2 (M1B), on 2026-12-17:
 | --- | --- |
 | macOS arm64, JetBrains Runtime 21.0.9 | `./gradlew build`: core 28, integration 25 (the 3 live keyring tests skipped), desktop 11; no failures. Android `core` at the pin: 2,016 tests, 14 skipped, no failures |
 | Ubuntu 24.04.5 arm64 container, OpenJDK 21.0.13.1 | Clean `./gradlew build` with the Android `core` snapshot fetched from GitHub: the same counts, no failures. `SecretServiceLiveTest` against a real gnome-keyring 46.1 passed, and its fail-closed case without a session bus passed. `install.sh` installed build 2; the app started under Xvfb, showed the import screen, and showed the keyring warning when no Secret Service provider was installed |
+
+For build 3, on 2026-12-17:
+
+| Where | Result |
+| --- | --- |
+| macOS arm64, JetBrains Runtime 21.0.9 | `./gradlew build`: core 34, integration 27 (3 live keyring tests skipped), desktop 11; no failures |
+| Disposable local NStack: Tower source `b5227fc` on loopback behind a localhost TLS proxy, its own `WMTemp-build3` Postgres and SeaweedFS containers, Flight Deck PG workspaces A and B, synthetic owner Alice and agent member Bob | The real `LinuxSession` with OkHttp, the event stream and SQLite partitions (keyring in memory): read, send, receive and restart with catch-up; offline retry and a send queued across restart, each stored exactly once; Lock clearing everything from a workspace at once, a channel command refused while locked, unlock back in the channel with the draft typed before Lock, live again; Lock during a stalled request in 1 ms with the late result discarded; Lock then quit needing the PIN; workspace isolation; quick-switch draft; another key refused on retained data. One open finding, identical on build 2: Bob (an agent member) receives no live updates |
+| Ubuntu 24.04.5 arm64 sway VM (`install.sh` from the build 3 commit) | Same test counts on Linux. Live keyring tests: real gnome-keyring 3 of 3 run (1 skipped by design), no bus fail-closed passed. The installed app: import, Lock to a full-screen unlock screen, PIN unlock; start with the keyring locked and its unlock prompt cancelled (PIN asked), PIN unlock with the prompt cancelled again (refused, identity kept, items unchanged and the app unlocks from its session once the keyring is unlocked); Lock while the keyring is locked reports that the session item could not be deleted, the next start needs the PIN and removes it |
 
 `integration/README.md` records the keyring checks.
 

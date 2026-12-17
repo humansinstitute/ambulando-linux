@@ -29,13 +29,13 @@ This register lists what the Mac app does and where each capability stands on Li
 
 ## Identity, connection and sync (M1B)
 
-Status as of build 2. "Done (local tests)" means tested against an in-process NStack fixture on macOS and in an Ubuntu 24.04 container. In an Ubuntu sway VM, import, restart, Lock and sign-in to a live NStack (an account with no workspace) were also checked; chat has not run against a live server, and nothing has run on Omarchy.
+Status as of build 3. "Done (local tests)" means tested against an in-process NStack fixture on macOS and in an Ubuntu 24.04 container. Build 3 also ran chat, Lock, offline retry and restart against a disposable local NStack (Tower source) with two synthetic accounts, and checked the full-screen lock and a dismissed keyring unlock prompt in an Ubuntu 24.04 sway VM. Nothing has run on a production NStack channel or on Omarchy.
 
 | Mac capability | Linux surface | Milestone | Status |
 | --- | --- | --- | --- |
 | Identity import (nsec) into a PIN-sealed vault | Import screen: nsec, PIN and confirmation. Android `core`'s vault; the vault secret is an item in the freedesktop Secret Service | M1B | Done (local tests); real gnome-keyring checked in a container and an Ubuntu sway VM |
-| Stays unlocked across restarts until Lock; ⇧⌘L Lock | Trusted session key held in the Secret Service; Ctrl+Shift+L and Settings › Account › Lock. The next start asks for the PIN | M1B | Done (local tests) |
-| Fails closed without protected storage | No Secret Service: import refused with install advice, nothing written; a stored vault secret that disappears leaves the identity unavailable rather than replaced | M1B | Done (local tests and container) |
+| Stays unlocked across restarts until Lock; ⇧⌘L Lock | Trusted session key held in the Secret Service; Ctrl+Shift+L and Settings › Account › Lock. Lock is immediate even while a request is stalled; the window shows only a full-screen unlock screen (Mac `RootView`), with no workspace, channel or message behind it. Unlock returns to the open conversation, live, with its draft. The next start asks for the PIN | M1B | Done (local tests, local NStack, Ubuntu sway VM) |
+| Fails closed without protected storage | No Secret Service: import refused with install advice, nothing written; a stored vault secret that disappears leaves the identity unavailable rather than replaced; a locked keyring whose unlock prompt is dismissed leaves the identity locked and its items unchanged | M1B | Done (local tests, container, Ubuntu sway VM with gnome-keyring 46.1) |
 | Create a new identity; import an encrypted key (ncryptsec) | None | Later | Not started |
 | NIP-98 request signing, nStack service descriptor | Android `core`'s signer and descriptor check; Flight Deck PG (`flightdeck.pg`) servers. Servers offering only `workspaces.core.v1` are refused, as on Android | M1B | Done (local tests) |
 | Add a workspace by server address; "no workspaces yet" with account ID to share | Add a workspace screen: address, Check again, Copy account ID | M1B | Done (local tests) |
@@ -43,8 +43,8 @@ Status as of build 2. "Done (local tests)" means tested against an in-process NS
 | Workspace discovery, selection and multi-workspace storage | Workspace list after sign-in; one isolated store, outbox and stream per server, account, namespace and workspace | M1B | Done (local tests) |
 | Scopes and channels in the sidebar | Sidebar lists the open workspace's scopes and channels | M1B | Done (local tests) |
 | Chat history, threads and replies | Chat screen: channel feed, open a thread, reply, back to the channel | M1B | Done (local tests) |
-| Send with durable outbox, drafts kept per conversation | Enter sends, Shift+Enter adds a line; drafts saved as you type. Failed sends stay visible with Retry, Edit (before signing) and Remove | M1B | Done (local tests) |
-| Live updates (SSE) with cursor recovery; write gate and access fencing | Android `core`'s live stream and write gate | M1B | Done (local tests, fixture stream) |
+| Send with durable outbox, drafts kept per conversation | Enter sends, Shift+Enter adds a line; drafts saved as you type and at once on a switch, send, Lock or quit. Unsent messages read "Waiting to send", "Sending…", "Not sent yet; retrying" or "Not sent"; failed sends stay visible with Retry, Edit (before signing) and Remove | M1B | Done (local tests, local NStack) |
+| Live updates (SSE) with cursor recovery; write gate and access fencing | Android `core`'s live stream and write gate | M1B | Done (local tests; local NStack for a human workspace owner). Open: an *agent* member created by Tower's setup script receives no live updates on build 2 or 3 (new messages appear when the conversation is reopened) |
 | Startup restores the workspace and offers to resume the last conversation | Home shows the workspace and a Resume button; drafts and unsent messages persist | M1B | Done (local tests) |
 | ⌘R Refresh Data | Ctrl+R | M1B | Done (local tests) |
 | Mentions, reactions, edit, delete, image paste and attachments | None | M2 or later | Not started |

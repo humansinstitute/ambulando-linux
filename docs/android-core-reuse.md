@@ -2,7 +2,7 @@
 
 Ambulando Linux uses the Android JVM `core` module for identity, NStack transport, sync, the SQLite store and the domain codecs, so that wire formats, schemas and test vectors stay identical across clients. It consumes `core` **read-only, at a pinned commit**. It never copies the source into this repository and never edits, builds in or writes outputs into an Android checkout.
 
-Status (M1B, build 2): production code uses Android `core` through the pinned snapshot described below.
+Status (M1B, build 3): production code uses Android `core` through the pinned snapshot described below.
 
 ## Mechanism
 

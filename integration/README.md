@@ -31,8 +31,16 @@ Runtime packages: Omarchy or Arch `libsecret gnome-keyring`; Ubuntu `libsecret-t
 - The same test with no session bus: probe reports unavailable, import is refused and no vault or marker file is written.
 - The installed app on a session bus with no Secret Service provider: the import screen shows "The desktop keyring is not available" with the D-Bus error.
 
-In an Ubuntu 24.04.5 sway VM, the installed build 2 imported a throwaway key into a throwaway gnome-keyring (two items), stayed unlocked across a restart, and after Lock needed the PIN on the next start (session item removed). A sway session started without a login manager is still not a full desktop session: none of these checks covers a keyring unlocked by a login manager, the keyring's unlock prompt, or Omarchy. See `docs/build-and-test.md` for how to run the live test.
+In an Ubuntu 24.04.5 sway VM, the installed build 2 imported a throwaway key into a throwaway gnome-keyring (two items), stayed unlocked across a restart, and after Lock needed the PIN on the next start (session item removed). A sway session started without a login manager is still not a full desktop session: these build 2 checks did not cover a keyring unlocked by a login manager, the keyring's unlock prompt, or Omarchy. The unlock prompt was checked for build 3 (below). See `docs/build-and-test.md` for how to run the live test.
 
-#### Known limitation
+### Checks run on 2026-12-17 for build 3 (Ubuntu 24.04.5 arm64 sway VM, gnome-keyring 46.1, libsecret 0.21.4)
+
+- `secret-tool` with a throwaway login keyring locked over D-Bus and its unlock prompt cancelled: `lookup` of an existing item and of a missing one both exit 1 with no message; `search` without `--unlock` lists the existing item without a prompt or its secret; `clear` exits 1 with no message and leaves the item; `store` reports "Cannot create an item in a locked collection". After unlocking again the item was unchanged.
+- The installed build 3 app with that keyring locked: the start prompt cancelled leaves the identity locked; a PIN unlock with the prompt cancelled is refused with the identity kept and the vault file and items unchanged; once the keyring is unlocked the app opens from its stored session. Lock with the keyring locked reports that the session item could not be deleted, and the next start asks for the PIN and removes the stale item.
+- `SecretServiceLiveTest` against a real gnome-keyring passed, and with no session bus reachable every path failed closed. On a machine with a systemd user bus, unset `XDG_RUNTIME_DIR` as well as `DBUS_SESSION_BUS_ADDRESS` for the fail-closed case, or libsecret finds the bus at `$XDG_RUNTIME_DIR/bus`.
+
+These checks do not cover a keyring unlocked by a login manager or Omarchy.
+
+### Known limitation
 
 The availability probe is a lookup. On a desktop where D-Bus starts gnome-keyring on demand but no keyring has been unlocked, it reports the keyring as available. An import then fails at the store step with "keyring unavailable" rather than showing the warning in advance. Nothing is written in either case.
