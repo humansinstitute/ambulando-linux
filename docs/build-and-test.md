@@ -92,6 +92,15 @@ For build 4 (M1C, local integration on top of build 3), on 2026-12-17:
 | macOS arm64, JetBrains Runtime 21.0.9 | `./gradlew build`: core 83, integration 48 (5 live viewer and 3 live keyring tests skipped), desktop 14; no failures |
 | Disposable Ubuntu 24.04.5 arm64 container (verified Ubuntu base, OpenJDK 21.0.13, WebKitGTK 2.52.6, GTK 4.14.5, bubblewrap 0.9.0) | Clean `./gradlew build`: the same counts, no failures (one sibling-source CSP parity check skipped: it needs the sibling checkouts). `install.sh` installed build 4 with the viewer in `libexec/artefact-host`; `--install-deps --dry-run` lists the viewer packages. `artefact-host-live.sh` with the installed helper: on Xvfb (X11) 5 of 5 passed, including real pointer and key input through XTEST (counter 2 → 4); on headless sway (native Wayland) 4 of 4 passed, input skipped (no input devices). Zero sentinel requests from the viewer in both; the unprotected control reached it 11 times in each. The web process had separate mount, net, pid and user namespaces and seccomp on both, and a separate IPC namespace on Wayland (WebKit shares it on X11). The installed app started under sway; `--check` reported the viewer ready there and "no display" without one; closing and killing left no app, viewer or web process |
 
+For build 5 (M2 desktop workspace, local, on top of build 4), on 2026-12-17:
+
+| Where | Result |
+| --- | --- |
+| macOS arm64, JetBrains Runtime 21.0.9 | `./gradlew build`: core 108, integration 48 (5 live viewer and 3 live keyring tests skipped), desktop 19; no failures. `WorkspaceUiTest` at 1500, 1400, 1200, 960 and 480 px windows |
+| Disposable Ubuntu 24.04.5 arm64 container (verified Ubuntu base, OpenJDK 21.0.13.1) | Clean `./gradlew build` in 171 s: core 108 (1 sibling-source CSP check skipped), integration 48 (17 skipped: live keyring and viewer tests, and viewer checks that need packages not installed in this container), desktop 19; no failures. `WorkspaceUiTest` rerun with `AMBULANDO_SCREENSHOT_DIR`: 5 of 5 passed, and the Linux-rendered layouts were reviewed |
+
+Not run for build 5: the installed app on a desktop session, Omarchy, a real Ubuntu desktop or a live NStack. Hyprland tiling, real pointer dragging of the dividers and the compositor's own key handling (for example Alt+number) are unverified on a target.
+
 The app's own Artefacts screen has not opened an artefact from a live NStack: that needs a signed-in session against a server, which these checks did not use. The controller and session path is covered by the fixture test above, and the viewer by the live test.
 
 `integration/README.md` records the keyring and viewer checks.
