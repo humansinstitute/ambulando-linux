@@ -26,6 +26,10 @@ import studio.otherstuff.ambulando.core.sample.SampleHosts
 import studio.otherstuff.ambulando.core.sample.SampleIds
 import studio.otherstuff.ambulando.core.sample.SampleTower
 import studio.otherstuff.ambulando.core.store.OutboxState
+import studio.otherstuff.ambulando.core.store.setState
+import studio.otherstuff.ambulando.core.store.state
+import studio.otherstuff.ambulando.linux.core.workspace.TabKey
+import studio.otherstuff.ambulando.linux.core.workspace.WorkspaceLayout
 import studio.otherstuff.ambulando.core.transport.HttpRequest
 import studio.otherstuff.ambulando.core.transport.HttpResponse
 import studio.otherstuff.ambulando.core.transport.HttpTransport
@@ -252,6 +256,8 @@ class LinuxSessionTest {
         assertTrue(state.conversation.messages.isEmpty() && state.conversation.pending.isEmpty(), "messages while locked")
         assertEquals("", state.draft)
         assertNull(state.resume)
+        assertTrue(state.tabs.isEmpty(), "tabs while locked: ${state.tabs}")
+        assertNull(state.panel, "thread panel while locked")
         assertEquals(ConnectView.Idle, state.connect)
         assertFalse(state.working)
     }
@@ -363,6 +369,168 @@ class LinuxSessionTest {
         again.refresh()
         again.await("delivered") { st -> st.conversation.pending.isEmpty() && st.conversation.messages.any { it.mine && it.body == "Queued across restart" } }
         assertEquals(1, tower.messageBodies(SampleIds.STUDIO).count { it == "Queued across restart" })
+    }
+
+    // MARK: M2 desktop workspace: tabs and the thread panel
+
+    private fun SessionState.tabKeys() = tabs.map { it.key }
+    private val generalTab = TabKey(SampleIds.GENERAL, null)
+    private val designTab = TabKey(SampleIds.DESIGN, null)
+
+    private fun LinuxSession.rootWithReplies(): MessageView =
+        await("thread with replies") { st -> st.chat?.threadId == null && st.conversation.messages.any { it.replyCount > 0 } }
+            .conversation.messages.first { it.replyCount > 0 }
+
+    @Test fun tabsOpenSwitchMoveAndCloseWithADraftPerConversation() {
+        val s = signedInAtGeneral()
+        assertEquals(listOf(generalTab), s.state.value.tabKeys())
+        assertTrue(s.state.value.tabs.single().active)
+
+        s.openChannel(SampleIds.DESIGN, newTab = true)
+        s.await("Design in a new tab") { it.chat?.channelId == SampleIds.DESIGN && it.conversation.loaded && it.tabKeys() == listOf(generalTab, designTab) }
+        s.updateDraft("design words")
+        s.selectTab(generalTab)
+        val general = s.await("General in front") { it.chat?.channelId == SampleIds.GENERAL && it.conversation.loaded }
+        assertEquals("", general.draft)
+        assertEquals(listOf(true, false), general.tabs.map { it.active })
+        // Only the conversation in front is shown: none of Design's state leaked into it.
+        assertTrue(general.conversation.messages.isNotEmpty())
+
+        s.selectTabNumber(2)
+        s.await("Design again with its draft") { it.chat?.channelId == SampleIds.DESIGN && it.draft == "design words" }
+        s.nextTab()
+        s.await("wraps to General") { it.chat?.channelId == SampleIds.GENERAL }
+        s.previousTab()
+        s.await("back to Design") { it.chat?.channelId == SampleIds.DESIGN }
+
+        s.moveTab(-1)
+        s.await("Design moved left") { it.tabKeys() == listOf(designTab, generalTab) && it.tabs.first().active }
+
+        // Opening a channel that already has a tab brings that tab forward rather than duplicating it.
+        s.openChannel(SampleIds.GENERAL, newTab = true)
+        s.await("existing General tab") { it.chat?.channelId == SampleIds.GENERAL && it.tabKeys() == listOf(designTab, generalTab) }
+
+        s.closeTab()
+        val closed = s.await("General closed") { it.tabKeys() == listOf(designTab) && it.chat?.channelId == SampleIds.DESIGN }
+        assertEquals("design words", closed.draft)
+        s.closeTab()
+        val none = s.await("no tabs") { it.tabs.isEmpty() && it.chat == null }
+        assertEquals("", none.draft)
+        assertTrue(none.conversation.messages.isEmpty())
+    }
+
+    @Test fun theThreadPanelShowsBesideTheChannelWithItsOwnDraftAndSends(): Unit = runBlocking {
+        val s = signedInAtGeneral()
+        val root = s.rootWithReplies()
+        s.openThreadPanel(root.threadId!!)
+        val opened = s.await("thread beside General") { st ->
+            st.chat?.channelId == SampleIds.GENERAL && st.chat?.threadId == null &&
+                st.panel?.target?.threadId == root.threadId && st.panel!!.conversation.loaded && st.panel!!.conversation.messages.size > 1
+        }
+        assertTrue(opened.conversation.messages.isNotEmpty(), "the channel stays in front")
+        assertTrue(opened.tabs.single().hasPanel)
+
+        // Each composer keeps its own conversation's draft.
+        s.updateDraft("channel words", opened.chat)
+        s.updateDraft("thread words", opened.panel!!.target)
+        s.await("both drafts") { it.draft == "channel words" && it.panel?.draft == "thread words" }
+
+        s.send(opened.panel!!.target)
+        s.await("reply in the panel") { st -> st.panel?.conversation?.messages?.any { it.mine && it.body == "thread words" } == true && st.panel?.draft == "" }
+        assertEquals("channel words", s.state.value.draft)
+        assertTrue("thread words" in tower.messageBodies(SampleIds.STUDIO))
+        assertFalse("channel words" in tower.messageBodies(SampleIds.STUDIO))
+
+        // The panel's thread opens in a tab of its own; the channel tab keeps no panel.
+        s.openPanelThreadInTab()
+        val inTab = s.await("thread tab") { it.chat?.threadId == root.threadId && it.panel == null && it.tabs.size == 2 }
+        assertEquals(listOf(generalTab, TabKey(SampleIds.GENERAL, root.threadId)), inTab.tabKeys())
+        assertFalse(inTab.tabs.first().hasPanel)
+        s.selectTab(generalTab)
+        val back = s.await("General without a panel") { it.chat?.channelId == SampleIds.GENERAL && it.chat?.threadId == null && it.conversation.loaded }
+        assertNull(back.panel)
+        assertEquals("channel words", back.draft)
+
+        s.openThreadPanel(root.threadId!!)
+        s.await("panel again") { it.panel?.target?.threadId == root.threadId }
+        s.closeThreadPanel()
+        s.await("panel closed") { it.panel == null && !it.tabs.single { t -> t.key == generalTab }.hasPanel }
+    }
+
+    @Test fun lockClosesTabsAndThePanelAndUnlockRestoresThemWithDrafts() {
+        val s = signedInAtGeneral()
+        s.openChannel(SampleIds.DESIGN, newTab = true)
+        s.await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        s.selectTab(generalTab)
+        s.await("General") { it.chat?.channelId == SampleIds.GENERAL && it.conversation.loaded }
+        val root = s.rootWithReplies()
+        s.openThreadPanel(root.threadId!!)
+        val opened = s.await("panel") { it.panel?.conversation?.loaded == true }
+        // Typed in the panel just before Lock: no time for the debounce.
+        s.updateDraft("panel words before lock", opened.panel!!.target)
+        s.lock()
+        assertSealed(s.state.value)
+        s.await("locked") { it.identity == IdentityView.Locked(npub) }
+        assertSealed(s.state.value)
+        s.unlock("4826")
+        val back = s.await("tabs and panel back") { st ->
+            st.unlocked && st.chat?.channelId == SampleIds.GENERAL && st.tabKeys() == listOf(generalTab, designTab) &&
+                st.panel?.target?.threadId == root.threadId && st.panel!!.conversation.loaded
+        }
+        assertEquals("panel words before lock", back.panel!!.draft)
+        assertTrue(back.tabs.first().active)
+        // Live again after unlock, in the channel in front.
+        tower.postAsMember(SampleIds.GENERAL, "Live beside the panel")
+        s.await("live after unlock") { st -> st.conversation.messages.any { it.body == "Live beside the panel" } }
+    }
+
+    @Test fun restartRestoresTheTabsFromTheWorkspacePartition(): Unit = runBlocking {
+        val s = signedInAtGeneral()
+        s.openChannel(SampleIds.DESIGN, newTab = true)
+        s.await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        val again = s.restart()
+        // Cold start: Home with the conversation offered (Mac startup), and the tabs already listed.
+        val restored = again.await("tabs restored") { it.unlocked && it.tabKeys() == listOf(generalTab, designTab) && it.resume != null }
+        assertNull(restored.chat)
+        assertTrue(restored.tabs.none { it.active })
+        again.resume()
+        again.await("Design resumed in its tab") { st -> st.chat?.channelId == SampleIds.DESIGN && st.tabs.single { it.active }.key == designTab }
+    }
+
+    @Test fun eachWorkspaceKeepsItsOwnTabsAndNothingCrossesOnASwitch() {
+        val s = signedInAtGeneral()
+        s.openChannel(SampleIds.DESIGN, newTab = true)
+        s.await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        val studio = s.state.value.activeWorkspaceId!!
+        val lab = s.state.value.workspaces.first { it.workspaceId == SampleIds.LAB }.id
+        val studioChannels = s.state.value.navigation.groups.flatMap { it.channels }.map { it.id }.toSet()
+
+        s.openWorkspace(lab)
+        val atLab = s.await("Lab in front") { it.activeWorkspaceId == lab && it.navigation.loaded && it.navigation.groups.isNotEmpty() }
+        assertTrue(atLab.tabs.none { it.key.channelId in studioChannels }, "Studio tabs shown in Lab: ${atLab.tabs}")
+        assertNull(atLab.panel)
+        val labChannel = atLab.navigation.groups.flatMap { it.channels }.first().id
+        s.openChannel(labChannel)
+        s.await("Lab channel tab") { it.chat?.channelId == labChannel && it.tabKeys() == listOf(TabKey(labChannel, null)) }
+
+        s.openWorkspace(studio)
+        val back = s.await("Studio tabs back") { it.activeWorkspaceId == studio && it.tabKeys() == listOf(generalTab, designTab) && it.chat?.channelId == SampleIds.DESIGN }
+        assertTrue(back.tabs.none { it.key.channelId == labChannel })
+    }
+
+    @Test fun anUnreadableSavedLayoutIsIgnoredAndReplaced(): Unit = runBlocking {
+        val s = signedInAtGeneral()
+        val boundary = s.state.value.activeWorkspaceId!!
+        val runtime = s.runtimes.runtime(boundary)!!
+        val key = "linux.workspace.layout.v1:${runtime.connection.id}:${runtime.workspace.id}"
+        runtime.store.writer.setState(key, "{ not a layout")
+        val again = s.restart()
+        val restored = again.await("restored without tabs") { it.unlocked && it.activeWorkspaceId != null && it.navigation.loaded }
+        assertTrue(restored.tabs.isEmpty())
+        again.openChannel(SampleIds.GENERAL)
+        again.await("General") { it.chat?.channelId == SampleIds.GENERAL && it.tabKeys() == listOf(generalTab) }
+        val saved = WorkspaceLayout.decode(again.runtimes.runtime(boundary)!!.store.reader.state(key))
+        assertEquals(listOf(SampleIds.GENERAL), saved?.tabs?.map { it.channelId })
     }
 
     @Test fun anItemWaitingForItsSignatureIsDescribedAsWaitingToSend() {

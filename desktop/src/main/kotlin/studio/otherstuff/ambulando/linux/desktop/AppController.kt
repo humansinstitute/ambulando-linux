@@ -11,7 +11,9 @@ import studio.otherstuff.ambulando.linux.core.BuildInfo
 import studio.otherstuff.ambulando.linux.core.DiagnosticsReport
 import studio.otherstuff.ambulando.linux.core.PreferencesLoad
 import studio.otherstuff.ambulando.linux.core.PreferencesStore
+import studio.otherstuff.ambulando.linux.core.AppSection
 import studio.otherstuff.ambulando.linux.core.Route
+import studio.otherstuff.ambulando.linux.core.palette.PaletteAction
 import studio.otherstuff.ambulando.linux.core.ShellCommand
 import studio.otherstuff.ambulando.linux.core.ShellReducer
 import studio.otherstuff.ambulando.linux.core.ShellState
@@ -90,12 +92,27 @@ class AppController(
         dispatch(ShellCommand.Open(Route.Section(studio.otherstuff.ambulando.linux.core.AppSection.Chat)))
     }
 
-    /** Applies [command]. Focus movement is the UI's job and is ignored here. */
+    /**
+     * Applies [command]. Focus movement is the UI's job and is ignored here.
+     * Tab commands go to the account session, which owns the workspace's tabs;
+     * the ones that change what is shown bring Chat to the front.
+     */
     fun dispatch(command: ShellCommand) {
+        val chatShown = _state.value.route == Route.Section(AppSection.Chat)
         when (command) {
             is ShellCommand.CycleFocus -> return
-            ShellCommand.Lock -> { session?.takeIf { it.state.value.unlocked }?.lock(); return }
+            // Lock seals the session at once; the reducer then closes the palette, which lists channels.
+            ShellCommand.Lock -> session?.takeIf { it.state.value.unlocked }?.lock()
             ShellCommand.RefreshData -> { session?.refresh(); return }
+            ShellCommand.NextTab -> { session?.nextTab(); showChat(); return }
+            ShellCommand.PreviousTab -> { session?.previousTab(); showChat(); return }
+            is ShellCommand.SelectTab -> { session?.selectTabNumber(command.number); showChat(); return }
+            // Closing and moving act on the tab strip only while it is on screen.
+            ShellCommand.CloseTab -> { if (chatShown) session?.closeTab(); return }
+            is ShellCommand.MoveTab -> { if (chatShown) session?.moveTab(command.delta); return }
+            // Nothing to collapse without a thread open beside the conversation.
+            ShellCommand.TogglePanel -> if (sessionState.value.panel == null) return
+            is ShellCommand.OpenPalette -> if (!paletteAllowed()) return
             else -> Unit
         }
         val before = _state.value
@@ -104,6 +121,36 @@ class AppController(
         _state.value = after
         if (after.preferences != before.preferences) pendingSaves.trySend(after.preferences)
         if (after.route == Route.Diagnostics && before.route != Route.Diagnostics) refreshDiagnostics()
+    }
+
+    /** The palette lists workspace content, so it is never offered over a locked or unreadable identity. */
+    private fun paletteAllowed(): Boolean {
+        val identity = sessionState.value.identity
+        return session == null || (identity !is IdentityView.Locked && identity !is IdentityView.Unavailable && identity !is IdentityView.Loading)
+    }
+
+    private fun showChat() {
+        if (sessionState.value.tabs.isNotEmpty()) dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+    }
+
+    /** Performs a palette choice. The palette closes first, so focus returns to the window. */
+    fun perform(action: PaletteAction) {
+        val newTab = _state.value.palette?.newTab == true
+        dispatch(ShellCommand.ClosePalette)
+        when (action) {
+            is PaletteAction.Shell -> dispatch(action.command)
+            is PaletteAction.OpenChannel -> {
+                session?.openChannel(action.channelId, newTab)
+                dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+            }
+            is PaletteAction.SelectTab -> {
+                session?.selectTab(action.key)
+                dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+            }
+            is PaletteAction.OpenWorkspace -> session?.openWorkspace(action.boundaryId)
+            PaletteAction.CloseThreadPanel -> session?.closeThreadPanel()
+            PaletteAction.OpenPanelThreadInTab -> session?.openPanelThreadInTab()
+        }
     }
 
     fun refreshDiagnostics() {

@@ -22,6 +22,13 @@ private val keyNames: Map<Key, String> = buildMap {
     put(Key.D, "D")
     put(Key.L, "L")
     put(Key.R, "R")
+    put(Key.K, "K")
+    put(Key.T, "T")
+    put(Key.W, "W")
+    put(Key.Tab, "Tab")
+    put(Key.PageUp, "PageUp")
+    put(Key.PageDown, "PageDown")
+    put(Key.Backslash, "\\")
     put(Key.LeftBracket, "[")
     put(Key.Comma, ",")
     put(Key.Equals, "=")
@@ -41,15 +48,20 @@ fun KeyEvent.toChord(): KeyChord? {
     return KeyChord(name, ctrl = isCtrlPressed, shift = isShiftPressed, alt = isAltPressed)
 }
 
-/** Focus targets for F6 cycling: navigation strip, sidebar and content. */
+/** Focus targets for F6 cycling: navigation strip, sidebar, content and (when shown) the thread panel. */
 class FocusRegions {
     val strip = FocusRequester()
     val sidebar = FocusRequester()
     val content = FocusRequester()
+    val panel = FocusRequester()
+    /** The composer of the conversation in front, where focus returns after the palette closes. */
+    val composer = FocusRequester()
+    /** Set by the layout: the thread panel is on screen (beside or over the conversation). */
+    @Volatile var panelShown: Boolean = false
     private var index = -1
 
     fun cycle(forward: Boolean, sidebarShown: Boolean) {
-        val regions = listOfNotNull(strip, sidebar.takeIf { sidebarShown }, content)
+        val regions = listOfNotNull(strip, sidebar.takeIf { sidebarShown }, content, panel.takeIf { panelShown })
         index = Math.floorMod(index + if (forward) 1 else -1, regions.size)
         runCatching { regions[index].requestFocus() }
     }
@@ -61,7 +73,7 @@ fun handleShellKey(event: KeyEvent, controller: AppController, focus: FocusRegio
     val state = controller.state.value
     if (command is ShellCommand.CycleFocus) {
         focus.cycle(command.forward, state.sidebarMode != SidebarMode.Hidden)
-    } else if (command == ShellCommand.CloseOverlays && !state.compactSidebarOpen) {
+    } else if (command == ShellCommand.CloseOverlays && !state.compactSidebarOpen && state.palette == null) {
         // Leave Escape to the focused control when there is no overlay to close.
         return false
     } else {

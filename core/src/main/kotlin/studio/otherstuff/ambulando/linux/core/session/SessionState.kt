@@ -1,5 +1,7 @@
 package studio.otherstuff.ambulando.linux.core.session
 
+import studio.otherstuff.ambulando.linux.core.workspace.TabKey
+
 /**
  * Everything the UI shows about the account, its workspaces and chat. It is
  * read from local state only (the vault file, the catalog and workspace
@@ -28,6 +30,10 @@ data class SessionState(
     /** A conversation left open in an earlier run, offered instead of reopened automatically (Mac startup behaviour). */
     val resume: ResumeOffer? = null,
     val sync: SyncView = SyncView(),
+    /** The conversation tabs of the workspace in front, in order. Empty while locked or with no workspace open. */
+    val tabs: List<TabView> = emptyList(),
+    /** The thread open beside the channel in front (contextual thread panel), with its own messages and draft. */
+    val panel: ThreadPanelView? = null,
 ) {
     val unlocked: Boolean get() = identity is IdentityView.Unlocked
     val activeWorkspace: WorkspaceView? get() = workspaces.firstOrNull { it.id == activeWorkspaceId }
@@ -129,3 +135,23 @@ enum class PendingState {
 data class ResumeOffer(val workspaceId: String, val channelId: String, val channelLabel: String, val threadId: String?)
 
 data class SyncView(val active: Boolean = false, val problem: String? = null)
+
+/** A conversation tab. [title] comes from local navigation; the tab itself holds IDs only. */
+data class TabView(
+    val key: TabKey,
+    val title: String,
+    /** This tab's conversation is the one in front. */
+    val active: Boolean,
+    val unread: Boolean,
+    /** A thread is open in the panel beside this tab's channel. */
+    val hasPanel: Boolean,
+)
+
+/** The thread panel: a thread of the channel in front, observed beside it. */
+data class ThreadPanelView(
+    /** Always a thread ([ChatTargetView.threadId] is set). */
+    val target: ChatTargetView,
+    val conversation: ConversationView = ConversationView(),
+    /** The panel composer's text, kept as the thread's own durable draft. */
+    val draft: String = "",
+)

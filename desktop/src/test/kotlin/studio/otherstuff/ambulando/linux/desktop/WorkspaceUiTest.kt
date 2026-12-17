@@ -1,0 +1,380 @@
+package studio.otherstuff.ambulando.linux.desktop
+
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toAwtImage
+import javax.imageio.ImageIO
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import studio.otherstuff.ambulando.core.crypto.IdentityService
+import studio.otherstuff.ambulando.core.crypto.SessionKey
+import studio.otherstuff.ambulando.core.crypto.SessionKeyStore
+import studio.otherstuff.ambulando.core.crypto.VaultSecretStore
+import studio.otherstuff.ambulando.core.nostr.Bech32
+import studio.otherstuff.ambulando.core.nostr.NostrKeys
+import studio.otherstuff.ambulando.core.sample.SampleHosts
+import studio.otherstuff.ambulando.core.sample.SampleIds
+import studio.otherstuff.ambulando.core.sample.SampleTower
+import studio.otherstuff.ambulando.linux.core.BuildInfo
+import studio.otherstuff.ambulando.linux.core.DiagnosticsReport
+import studio.otherstuff.ambulando.linux.core.PaneSizing
+import studio.otherstuff.ambulando.linux.core.PreferencesLoad
+import studio.otherstuff.ambulando.linux.core.PreferencesStore
+import studio.otherstuff.ambulando.linux.core.UiPreferences
+import studio.otherstuff.ambulando.linux.core.session.ConnectView
+import studio.otherstuff.ambulando.linux.core.session.IdentityView
+import studio.otherstuff.ambulando.linux.core.session.LinuxSession
+import studio.otherstuff.ambulando.linux.core.session.MessageView
+import studio.otherstuff.ambulando.linux.core.session.SessionEnvironment
+import studio.otherstuff.ambulando.linux.core.session.SessionState
+import studio.otherstuff.ambulando.linux.integration.ColorSchemeReading
+import studio.otherstuff.ambulando.linux.integration.SystemColorScheme
+import java.io.File
+import java.nio.file.Files
+import java.security.SecureRandom
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The M2 desktop workspace driven by keyboard and pointer at real window
+ * widths (a wide monitor, a half tile and a quarter tile), over the real
+ * session and Android `core` against the in-process SampleTower. Simulated
+ * evidence, not a live NStack or a real compositor.
+ */
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+class WorkspaceUiTest {
+    private val data: File = Files.createTempDirectory("ambulando-m2-ui").toFile()
+    private val tower = SampleTower(File(data, "tower"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val nsec: String
+    private val npub: String
+    @Volatile private var vaultSecret: ByteArray? = null
+    @Volatile private var sessionKey: SessionKey? = null
+    private val saved = mutableListOf<UiPreferences>()
+
+    init {
+        val secret = ByteArray(32)
+        val random = SecureRandom()
+        do { random.nextBytes(secret) } while (!NostrKeys.isValidSecret(secret))
+        nsec = Bech32.encode("nsec", secret)
+        npub = NostrKeys.npub(NostrKeys.publicKeyHex(secret))!!
+        secret.fill(0)
+        tower.prepare(npub)
+    }
+
+    private val session = LinuxSession(
+        SessionEnvironment(
+            dataDirectory = File(data, "app"),
+            identity = IdentityService(
+                File(data, "app/identity/vault.json"),
+                object : VaultSecretStore {
+                    override fun read() = vaultSecret?.copyOf()
+                    override fun write(data: ByteArray) { vaultSecret = data.copyOf() }
+                },
+                null,
+                object : SessionKeyStore {
+                    override fun read() = sessionKey
+                    override fun write(key: SessionKey) { sessionKey = SessionKey.decode(key.encode()) }
+                    override fun delete() { sessionKey = null }
+                },
+            ),
+            transport = tower,
+            events = tower.events,
+            mainDispatcher = Dispatchers.Default,
+        ),
+        scope,
+    )
+
+    @AfterTest
+    fun tearDown() {
+        runBlocking { session.close() }
+        scope.cancel()
+        data.deleteRecursively()
+    }
+
+    private fun await(what: String, check: (SessionState) -> Boolean): SessionState = runBlocking {
+        try {
+            withTimeout(20_000) { while (!check(session.state.value)) delay(20); session.state.value }
+        } catch (e: Exception) {
+            throw AssertionError("Timed out waiting for $what; state was ${session.state.value}", e)
+        }
+    }
+
+    /** Signs in through the session (the sign-in screens have their own test) and opens General. */
+    private fun signedInAtGeneral(): MessageView {
+        session.start()
+        await("no identity") { it.identity == IdentityView.None }
+        session.importIdentity(nsec, "4826", "4826")
+        await("unlocked") { it.unlocked }
+        session.connect(SampleHosts.ORIGIN)
+        val listed = await("workspaces") { s -> s.connect is ConnectView.Connected && s.workspaces.any { it.workspaceId == SampleIds.STUDIO } }
+        session.openWorkspace(listed.workspaces.first { it.workspaceId == SampleIds.STUDIO }.id)
+        await("navigation") { it.navigation.channel(SampleIds.GENERAL) != null }
+        session.openChannel(SampleIds.GENERAL)
+        return await("thread with replies") { s -> s.chat?.channelId == SampleIds.GENERAL && s.conversation.messages.any { it.replyCount > 0 } }
+            .conversation.messages.first { it.replyCount > 0 }
+    }
+
+    private fun controller(prefs: UiPreferences = UiPreferences(lastRoute = "section:chat")) = AppController(
+        initial = PreferencesLoad(prefs),
+        store = object : PreferencesStore {
+            override fun load() = PreferencesLoad(prefs)
+            override fun save(preferences: UiPreferences) { synchronized(saved) { saved += preferences } }
+        },
+        scope = scope,
+        io = Dispatchers.Unconfined,
+        build = BuildInfo("0.1.0", 5, "abc123", dirty = false),
+        readColorScheme = { ColorSchemeReading(SystemColorScheme.Light, "test") },
+        gatherDiagnostics = { DiagnosticsReport(emptyList()) },
+        session = session,
+    )
+
+    /** The test window is created at [width] by [runDesktopComposeUiTest]; the box matches it. */
+    private fun ComposeUiTest.show(controller: AppController, width: Dp, height: Dp = 820.dp) {
+        val focus = FocusRegions()
+        setContent {
+            val root = remember { FocusRequester() }
+            Box(
+                Modifier.size(width, height)
+                    .onPreviewKeyEvent { handleShellKey(it, controller, focus) }
+                    .focusRequester(root)
+                    .focusable(),
+            ) { AmbulandoApp(controller, focus) }
+            LaunchedEffect(Unit) { root.requestFocus() }
+        }
+        waitForIdle()
+    }
+
+    /**
+     * Visual evidence for a review: with AMBULANDO_SCREENSHOT_DIR set, saves the
+     * window as a PNG. Without it (the normal build) nothing is written.
+     */
+    private fun ComposeUiTest.screenshot(name: String) {
+        val dir = System.getenv("AMBULANDO_SCREENSHOT_DIR")?.takeIf { it.isNotBlank() } ?: return
+        waitForIdle()
+        val image = onRoot().captureToImage().toAwtImage()
+        File(dir).mkdirs()
+        ImageIO.write(image, "png", File(dir, "$name.png"))
+    }
+
+    private fun ComposeUiTest.exists(tag: String) = runCatching { onNodeWithTag(tag).assertExists() }.isSuccess
+    private fun ComposeUiTest.waitForTag(tag: String) = waitUntil(timeoutMillis = 20_000) { exists(tag) }
+    private fun ComposeUiTest.waitForNoTag(tag: String) = waitUntil(timeoutMillis = 20_000) { !exists(tag) }
+    private fun ComposeUiTest.keys(tag: String, modifiers: List<Key>, key: Key) {
+        onNodeWithTag(tag).performKeyInput {
+            fun press(i: Int) { if (i == modifiers.size) pressKey(key) else withKeyDown(modifiers[i]) { press(i + 1) } }
+            press(0)
+        }
+    }
+
+    @Test
+    fun aWideWindowShowsTheThreadBesideTheChannelWithItsOwnDraft() = runDesktopComposeUiTest(width = 1500, height = 820) {
+        val root = signedInAtGeneral()
+        val controller = controller()
+        show(controller, 1500.dp)
+        waitForTag("message-list")
+        onNodeWithTag("tab-strip").assertExists()
+        onNodeWithTag("tab-${SampleIds.GENERAL}").assertExists()
+
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("thread-panel")
+        waitForTag("panel-list")
+        // Side by side: the channel stays on screen with a divider between.
+        onNodeWithTag("message-list").assertExists()
+        onNodeWithTag("panel-divider").assertExists()
+        assertNull(session.state.value.chat?.threadId)
+        waitForTag("panel-list")
+        screenshot("m2-wide-1500dp-thread-beside")
+
+        onNodeWithTag("composer").performTextInput("for the channel")
+        onNodeWithTag("panel-composer").performTextInput("for the thread")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.draft == "for the channel" && session.state.value.panel?.draft == "for the thread" }
+        onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Enter) }
+        waitUntil(timeoutMillis = 20_000) { "for the thread" in tower.messageBodies(SampleIds.STUDIO) }
+        waitUntil(timeoutMillis = 10_000) { session.state.value.panel?.draft == "" }
+        assertEquals("for the channel", session.state.value.draft)
+        assertTrue("for the channel" !in tower.messageBodies(SampleIds.STUDIO))
+
+        // Ctrl+Backslash collapses the panel (the thread stays open) and restores it.
+        keys("composer", listOf(Key.CtrlLeft), key = Key.Backslash)
+        waitForNoTag("thread-panel")
+        onNodeWithTag("show-thread-panel").assertExists()
+        assertTrue(session.state.value.panel != null)
+        onNodeWithTag("show-thread-panel").performClick()
+        waitForTag("thread-panel")
+
+        // The panel divider resizes from the keyboard: Left widens a right-hand pane.
+        onNodeWithTag("panel-divider").requestFocus()
+        onNodeWithTag("panel-divider").performKeyInput { pressKey(Key.DirectionLeft) }
+        waitUntil(timeoutMillis = 5_000) { controller.state.value.preferences.panelWidth == PaneSizing.PANEL_DEFAULT + PaneSizing.KEY_STEP }
+        waitUntil(timeoutMillis = 5_000) { synchronized(saved) { saved.any { it.panelWidth == PaneSizing.PANEL_DEFAULT + PaneSizing.KEY_STEP } } }
+
+        // Open the thread in its own tab.
+        onNodeWithTag("thread-panel-tab").performClick()
+        waitForTag("tab-${SampleIds.GENERAL}-${root.threadId}")
+        waitForNoTag("thread-panel")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.threadId == root.threadId }
+    }
+
+    @Test
+    fun aQuarterTileShowsTheThreadOverTheConversationAndEscapeReturns() = runDesktopComposeUiTest(width = 480, height = 820) {
+        val root = signedInAtGeneral()
+        val controller = controller()
+        show(controller, 480.dp)
+        waitForTag("message-list")
+        // Compact: no inline sidebar or divider.
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("thread-panel-back")
+        onNodeWithTag("panel-divider").assertDoesNotExist()
+        waitForTag("panel-list")
+        screenshot("m2-quarter-480dp-thread-over")
+        onNodeWithTag("panel-composer").performTextInput("narrow reply draft")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.panel?.draft == "narrow reply draft" }
+        onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Escape) }
+        waitForNoTag("thread-panel")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.panel == null }
+        // The thread's draft stays with the thread.
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("thread-panel")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.panel?.draft == "narrow reply draft" }
+    }
+
+    @Test
+    fun aHalfTileKeepsBothPanesAndTheSidebarResizesFromTheKeyboard() = runDesktopComposeUiTest(width = 960, height = 820) {
+        val root = signedInAtGeneral()
+        val controller = controller()
+        show(controller, 960.dp)
+        waitForTag("message-list")
+        onNodeWithTag("sidebar").assertExists()
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("panel-divider")
+        onNodeWithTag("message-list").assertExists()
+        waitForTag("panel-list")
+        screenshot("m2-half-960dp-thread-beside")
+        onNodeWithTag("sidebar-divider").requestFocus()
+        onNodeWithTag("sidebar-divider").performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionRight); pressKey(Key.DirectionRight) } }
+        waitUntil(timeoutMillis = 5_000) { controller.state.value.preferences.sidebarWidth == PaneSizing.SIDEBAR_DEFAULT + 2 * PaneSizing.KEY_STEP_LARGE }
+        // A wider sidebar no longer leaves room for both panes: the panel moves over the conversation, nothing is squeezed.
+        waitForTag("thread-panel-back")
+        onNodeWithTag("panel-divider").assertDoesNotExist()
+    }
+
+    @Test
+    fun thePaletteAndTabShortcutsWorkFromTheKeyboard() = runDesktopComposeUiTest(width = 1200, height = 820) {
+        signedInAtGeneral()
+        val controller = controller()
+        show(controller, 1200.dp)
+        waitForTag("message-list")
+
+        // Ctrl+K, type, Enter: Design opens in the tab in front.
+        keys("composer", listOf(Key.CtrlLeft), key = Key.K)
+        waitForTag("palette-query")
+        onNodeWithTag("palette-query").performTextInput("design")
+        onNodeWithTag("palette-entry-channel:${SampleIds.DESIGN}").assertExists()
+        screenshot("m2-palette-1200dp")
+        onNodeWithTag("palette-query").performKeyInput { pressKey(Key.Enter) }
+        waitForNoTag("palette")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.DESIGN && session.state.value.tabs.size == 1 }
+
+        // Ctrl+T chooses for a new tab.
+        keys("composer", listOf(Key.CtrlLeft), key = Key.T)
+        waitForTag("palette-query")
+        onNodeWithTag("palette-query").performTextInput("general")
+        onNodeWithTag("palette-query").performKeyInput { pressKey(Key.Enter) }
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.GENERAL && session.state.value.tabs.size == 2 }
+        waitForTag("tab-${SampleIds.DESIGN}")
+        waitForTag("tab-${SampleIds.GENERAL}")
+        screenshot("m2-tabs-1200dp")
+
+        // Alt+1 and Ctrl+Tab switch; Ctrl+W closes the tab in front.
+        keys("composer", listOf(Key.AltLeft), key = Key.One)
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.DESIGN }
+        keys("composer", listOf(Key.CtrlLeft), key = Key.Tab)
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.GENERAL }
+        keys("composer", listOf(Key.CtrlLeft), key = Key.W)
+        waitUntil(timeoutMillis = 10_000) { session.state.value.tabs.size == 1 && session.state.value.chat?.channelId == SampleIds.DESIGN }
+        waitForNoTag("tab-${SampleIds.GENERAL}")
+
+        // Escape closes the palette without doing anything.
+        keys("composer", listOf(Key.CtrlLeft), key = Key.K)
+        waitForTag("palette-query")
+        onNodeWithTag("palette-query").performKeyInput { pressKey(Key.Escape) }
+        waitForNoTag("palette")
+        assertEquals(SampleIds.DESIGN, session.state.value.chat?.channelId)
+    }
+
+    @Test
+    fun lockHidesTabsPanelAndPaletteAndUnlockRestoresThem() = runDesktopComposeUiTest(width = 1400, height = 820) {
+        val root = signedInAtGeneral()
+        session.openChannel(SampleIds.DESIGN, newTab = true)
+        await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
+        session.selectTabNumber(1)
+        await("General") { it.chat?.channelId == SampleIds.GENERAL && it.conversation.loaded }
+        val controller = controller()
+        show(controller, 1400.dp)
+        waitForTag("open-thread-${root.id}")
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("panel-composer")
+        onNodeWithTag("panel-composer").performTextInput("typed right before lock")
+        keys("panel-composer", listOf(Key.CtrlLeft), key = Key.K)
+        waitForTag("palette")
+
+        // Lock from the keyboard while the palette is open.
+        keys("palette-query", listOf(Key.CtrlLeft, Key.ShiftLeft), key = Key.L)
+        waitForTag("locked-shell")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.identity is IdentityView.Locked }
+        listOf("palette", "tab-strip", "thread-panel", "message-list", "sidebar", "strip").forEach { onNodeWithTag(it).assertDoesNotExist() }
+        onNodeWithText("#design", substring = true).assertDoesNotExist()
+        onNodeWithText("typed right before lock", substring = true).assertDoesNotExist()
+        screenshot("m2-locked-1400dp")
+        assertNull(controller.state.value.palette)
+        // The palette cannot be opened over the lock screen.
+        keys("unlock-pin", listOf(Key.CtrlLeft), key = Key.K)
+        waitForIdle()
+        assertNull(controller.state.value.palette)
+        onNodeWithTag("palette").assertDoesNotExist()
+
+        onNodeWithTag("unlock-pin").performTextInput("4826")
+        onNodeWithTag("unlock-submit").performClick()
+        waitForTag("thread-panel")
+        waitForTag("tab-${SampleIds.DESIGN}")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.panel?.draft == "typed right before lock" }
+        assertEquals(SampleIds.GENERAL, session.state.value.chat?.channelId)
+        // Live again after unlock.
+        tower.postAsMember(SampleIds.GENERAL, "Live after unlock, beside the panel")
+        waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithText("Live after unlock, beside the panel", substring = true).assertExists() }.isSuccess }
+    }
+}

@@ -66,6 +66,8 @@ import studio.otherstuff.ambulando.core.workspaces.WorkspaceListing
 import studio.otherstuff.ambulando.core.workspaces.WorkspacePreferences
 import studio.otherstuff.ambulando.core.workspaces.WorkspaceRuntime
 import studio.otherstuff.ambulando.core.workspaces.WorkspaceRuntimes
+import studio.otherstuff.ambulando.linux.core.workspace.TabKey
+import studio.otherstuff.ambulando.linux.core.workspace.WorkspaceLayout
 import java.io.File
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -106,6 +108,13 @@ class SessionEnvironment(
  * that arrives after a Lock (or after a later unlock) is discarded instead of
  * published or written. Unlock returns to the workspace and conversation that
  * were in front, with its live updates and the draft typed there.
+ *
+ * **Tabs and the thread panel.** The workspace in front has conversation tabs
+ * ([WorkspaceLayout], saved by ID inside that workspace's own partition) and
+ * a channel tab may show one of its threads in a panel beside it. This session
+ * stays the only owner: one observer for the conversation in front and one for
+ * the panel; tabs not in front run no queries. Each conversation keeps its own
+ * draft, whichever composer it was typed in.
  */
 class LinuxSession(private val env: SessionEnvironment, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(SessionState())
@@ -155,6 +164,10 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     private var catalogJob: Job? = null
     private var navigationJob: Job? = null
     private var conversationJob: Job? = null
+    /** Observes the thread in the panel beside the conversation in front. */
+    private var panelJob: Job? = null
+    /** The tabs of the workspace in front. Replaced (never mutated) on the command lane; read by observers. */
+    @Volatile private var layout = WorkspaceLayout()
     private var statusJob: Job? = null
     private var draftJob: Job? = null
     /** The background half of the last [lock]: pause, revoke the session key, lock the identity. */
@@ -210,7 +223,7 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
             _state.update { sealedView(it, npub) }
         }
         running?.cancel()
-        navigationJob?.cancel(); conversationJob?.cancel()
+        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel()
         return scope.launch {
             // Revocation first: the session key must be gone (or blocked by its marker) even if the app quits now.
             identity.lock()
@@ -452,8 +465,9 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
 
     private suspend fun clearActive() {
         flushDraft()
-        navigationJob?.cancel(); conversationJob?.cancel()
-        show { it.copy(activeWorkspaceId = null, navigation = NavigationView(), chat = null, conversation = ConversationView(), draft = "", resume = null) }
+        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel()
+        layout = WorkspaceLayout()
+        show { it.copy(activeWorkspaceId = null, navigation = NavigationView(), chat = null, conversation = ConversationView(), draft = "", resume = null, tabs = emptyList(), panel = null) }
     }
 
     /**
@@ -466,18 +480,32 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         val boundary = runtime.boundary
         if (_state.value.activeWorkspaceId == boundary.id && navigationJob?.isActive == true) return
         flushDraft()
-        conversationJob?.cancel()
+        conversationJob?.cancel(); panelJob?.cancel()
         val saved = WorkContext.decode(runtime.store.reader.state(WorkContext.stateKey(runtime.connection.id, runtime.workspace.id)))
         val savedThread = runtime.store.reader.state(threadStateKey(runtime))
         val first = NavSnapshot.load(runtime.store, runtime.connection, runtime.workspace)
         val navigation = navigationView(first)
+        // This workspace's own tabs, checked against its channels; another workspace's tabs never carry over.
+        val restoredLayout = (WorkspaceLayout.decode(runtime.store.reader.state(layoutStateKey(runtime))) ?: WorkspaceLayout())
+            .validated { id -> !navigation.loaded || navigation.channel(id) != null }
+        val restoredTitles = threadTitles(runtime, restoredLayout)
         ensureCurrent()
-        show { it.copy(activeWorkspaceId = boundary.id, navigation = navigation, chat = null, conversation = ConversationView(), draft = "", resume = null) }
+        layout = restoredLayout
+        show {
+            it.copy(
+                activeWorkspaceId = boundary.id, navigation = navigation, chat = null, conversation = ConversationView(), draft = "", resume = null,
+                tabs = tabViews(runtime, navigation, restoredLayout, null, restoredTitles), panel = null,
+            )
+        }
         WorkspaceCatalog.saveSelected(catalog, boundary.id)
         observeNavigation(runtime)
         val savedChannel = saved?.channelId?.let { navigation.channel(it) }
+        val savedTab = restoredLayout.activeTab?.takeIf { navigation.channel(it.channelId) != null }
         when (front) {
-            Front.Saved -> if (savedChannel != null) openConversation(runtime, savedChannel.id, savedThread)
+            Front.Saved -> when {
+                savedTab != null -> openConversation(runtime, savedTab.channelId, savedTab.threadId)
+                savedChannel != null -> openConversation(runtime, savedChannel.id, savedThread)
+            }
             // Cold start: Home, with the conversation offered (Mac startup recovery).
             Front.OfferSaved -> if (savedChannel != null) show { it.copy(resume = ResumeOffer(runtime.workspace.id, savedChannel.id, savedChannel.label, savedThread)) }
             is Front.Conversation -> openConversation(runtime, front.channelId, front.threadId)
@@ -496,10 +524,14 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
                 NavSnapshot.load(runtime.store, runtime.connection, runtime.workspace)
             }.collect { snapshot ->
                 val view = navigationView(snapshot)
+                val current = layout
+                val tabs = tabViews(runtime, view, current, _state.value.chat, threadTitles(runtime, current))
                 publish(ticket) { s ->
                     if (s.activeWorkspaceId != runtime.boundary.id) return@publish s
                     val chat = s.chat?.let { c -> view.channel(c.channelId)?.let { c.copy(channelLabel = it.label) } ?: c }
-                    s.copy(navigation = view, chat = chat)
+                    val panel = s.panel?.let { p -> view.channel(p.target.channelId)?.let { p.copy(target = p.target.copy(channelLabel = it.label)) } ?: p }
+                    // A tab whose channel is no longer listed is not shown (access removed, channel deleted).
+                    s.copy(navigation = view, chat = chat, panel = panel, tabs = tabs.map { t -> t.copy(active = chat?.let { c -> t.key == TabKey(c.channelId, c.threadId) } == true) })
                 }
             }
         }
@@ -517,13 +549,17 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
 
     // MARK: Conversation
 
-    /** Opens a channel of the workspace in front (its channel-level conversation). */
-    fun openChannel(channelId: String) = command(showWorking = false) {
+    /**
+     * Opens a channel of the workspace in front (its channel-level
+     * conversation). Its existing tab comes to the front; otherwise it opens in
+     * the tab in front, or in a new tab when [newTab] is true.
+     */
+    fun openChannel(channelId: String, newTab: Boolean = false) = command(showWorking = false) {
         val runtime = activeRuntime() ?: return@command
-        openConversation(runtime, channelId, null)
+        openConversation(runtime, channelId, null, if (newTab) Placement.NewTab else Placement.Here)
     }
 
-    /** Opens a thread of the open channel. */
+    /** Opens a thread of the open channel in place of the channel, in the same tab. */
     fun openThread(threadId: String) = command(showWorking = false) {
         val runtime = activeRuntime() ?: return@command
         val channelId = _state.value.chat?.channelId ?: return@command
@@ -547,57 +583,258 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
 
     fun dismissResume() { _state.update { it.copy(resume = null) } }
 
-    private suspend fun openConversation(runtime: WorkspaceRuntime, channelId: String, threadId: String?) {
+    // MARK: Tabs
+
+    /** Brings a tab's conversation (and the thread in its panel) to the front. */
+    fun selectTab(key: TabKey) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        if (layout.indexOf(key.channelId, key.threadId) < 0) return@command
+        openConversation(runtime, key.channelId, key.threadId)
+    }
+
+    /** Alt+[number]: the numbered tab as shown. */
+    fun selectTabNumber(number: Int) {
+        val tab = _state.value.tabs.getOrNull(number - 1) ?: return
+        selectTab(tab.key)
+    }
+
+    fun nextTab() = stepTab(forward = true)
+    fun previousTab() = stepTab(forward = false)
+
+    private fun stepTab(forward: Boolean) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        val shown = _state.value.tabs
+        if (shown.size < 2) return@command
+        val at = shown.indexOfFirst { it.active }
+        val next = if (at < 0) shown.first() else shown[Math.floorMod(at + if (forward) 1 else -1, shown.size)]
+        openConversation(runtime, next.key.channelId, next.key.threadId)
+    }
+
+    /**
+     * Closes a tab (the one in front when [key] is null). Its draft stays with
+     * its conversation. Closing the tab in front brings the next one forward;
+     * closing the last leaves no conversation open.
+     */
+    fun closeTab(key: TabKey? = null) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        val chat = _state.value.chat
+        val closing = key ?: chat?.let { TabKey(it.channelId, it.threadId) } ?: return@command
+        val index = layout.indexOf(closing.channelId, closing.threadId)
+        if (index < 0) return@command
+        val inFront = chat != null && closing == TabKey(chat.channelId, chat.threadId)
+        flushDraft()
+        ensureCurrent()
+        val next = layout.close(index)
+        layout = next
+        saveLayout(runtime)
+        if (!inFront) {
+            val titles = threadTitles(runtime, next)
+            show { it.copy(tabs = tabViews(runtime, it.navigation, next, it.chat, titles)) }
+            return@command
+        }
+        val following = next.activeTab
+        if (following != null) {
+            openConversation(runtime, following.channelId, following.threadId)
+        } else {
+            conversationJob?.cancel(); panelJob?.cancel()
+            show { it.copy(chat = null, conversation = ConversationView(), draft = "", panel = null, tabs = emptyList()) }
+        }
+    }
+
+    /** Moves the tab in front left (−1) or right (+1). */
+    fun moveTab(delta: Int) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        val chat = _state.value.chat ?: return@command
+        if (layout.activeTab?.sameConversation(chat.channelId, chat.threadId) != true) return@command
+        ensureCurrent()
+        val next = layout.moveActive(delta)
+        if (next == layout) return@command
+        layout = next
+        saveLayout(runtime)
+        val titles = threadTitles(runtime, next)
+        show { it.copy(tabs = tabViews(runtime, it.navigation, next, it.chat, titles)) }
+    }
+
+    // MARK: Thread panel
+
+    /**
+     * Opens a thread of the channel in front in the panel beside it, with its
+     * own messages, live updates and draft. In a thread tab (which has no
+     * panel) the thread opens in place instead.
+     */
+    fun openThreadPanel(threadId: String) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        val chat = _state.value.chat ?: return@command
+        if (chat.threadId != null) {
+            openConversation(runtime, chat.channelId, threadId)
+            return@command
+        }
+        if (layout.activeTab?.sameConversation(chat.channelId, null) != true) return@command
+        ensureCurrent()
+        layout = layout.withPanel(threadId)
+        saveLayout(runtime)
+        openPanel(runtime, chat.channelId, threadId)
+    }
+
+    /** Closes the thread panel. The thread's draft stays with the thread. */
+    fun closeThreadPanel() = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        if (_state.value.panel == null) return@command
+        flushDraft()
+        ensureCurrent()
+        panelJob?.cancel()
+        layout = layout.withPanel(null)
+        saveLayout(runtime)
+        val current = layout
+        val titles = threadTitles(runtime, current)
+        show { it.copy(panel = null, tabs = tabViews(runtime, it.navigation, current, it.chat, titles)) }
+    }
+
+    /** Moves the thread in the panel into a tab of its own, in front. */
+    fun openPanelThreadInTab() = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        val panel = _state.value.panel?.target ?: return@command
+        val threadId = panel.threadId ?: return@command
+        ensureCurrent()
+        val withoutPanel = layout.withPanel(null)
+        // Refuse before changing anything when the tabs are full.
+        if (withoutPanel.openInNewTab(panel.channelId, threadId) == null) throw UserProblem(TABS_FULL)
+        layout = withoutPanel
+        openConversation(runtime, panel.channelId, threadId, Placement.NewTab)
+    }
+
+    private suspend fun openPanel(runtime: WorkspaceRuntime, channelId: String, threadId: String) {
         ensureCurrent()
         val w = runtime.workspace
         val label = _state.value.navigation.channel(channelId)?.label ?: return
+        // Text just typed in the composer being left (or in the previous panel thread) stays with its conversation.
+        flushDraft()
+        val thread = runtime.store.reader.thread(w.id, threadId)
+        val target = ChatTarget(runtime.connection.id, w.id, channelId, threadId)
+        val draft = draftLock.withLock { runtime.store.reader.draft(target)?.text.orEmpty() }
+        ensureCurrent()
+        val view = ChatTargetView(w.id, channelId, label, threadId, thread?.title)
+        val current = layout
+        val titles = threadTitles(runtime, current)
+        show { it.copy(panel = ThreadPanelView(view, ConversationView(), draft), tabs = tabViews(runtime, it.navigation, current, it.chat, titles)) }
+        observePanel(runtime, target)
+        fetchConversation(runtime, target)
+    }
+
+    private suspend fun openConversation(runtime: WorkspaceRuntime, channelId: String, threadId: String?, placement: Placement = Placement.Here) {
+        ensureCurrent()
+        val w = runtime.workspace
+        val label = _state.value.navigation.channel(channelId)?.label ?: return
+        val nextLayout = when (placement) {
+            Placement.Here -> layout.focusOrReplace(channelId, threadId)
+            Placement.NewTab -> layout.openInNewTab(channelId, threadId) ?: throw UserProblem(TABS_FULL)
+        }
         // The text just typed in the conversation being left is saved to it, not dropped.
         flushDraft()
         val thread = threadId?.let { runtime.store.reader.thread(w.id, it) }
         val target = ChatTarget(runtime.connection.id, w.id, channelId, threadId)
         val draft = draftLock.withLock { runtime.store.reader.draft(target)?.text.orEmpty() }
+        val titles = threadTitles(runtime, nextLayout)
         ensureCurrent()
+        layout = nextLayout
+        val chat = ChatTargetView(w.id, channelId, label, threadId, thread?.title)
+        panelJob?.cancel()
         show {
             it.copy(
-                chat = ChatTargetView(w.id, channelId, label, threadId, thread?.title),
-                conversation = ConversationView(), draft = draft, resume = null,
+                chat = chat, conversation = ConversationView(), draft = draft, resume = null,
+                panel = null, tabs = tabViews(runtime, it.navigation, nextLayout, chat, titles),
             )
         }
+        saveLayout(runtime)
         val scopeId = _state.value.navigation.channel(channelId)?.scopeId
         runtime.store.writer.setState(WorkContext.stateKey(runtime.connection.id, w.id), WorkContext(scopeId, channelId).encoded())
         runtime.store.writer.setState(threadStateKey(runtime), threadId)
         observeConversation(runtime, target)
         fetchConversation(runtime, target)
+        // The thread this tab had open beside it comes back with it.
+        nextLayout.activeTab?.panelThreadId?.let { openPanel(runtime, channelId, it) }
+    }
+
+    /** Messages and unsent sends of one conversation, from the local store, re-read when they change. */
+    private fun conversationQuery(runtime: WorkspaceRuntime, target: ChatTarget) = run {
+        val w = runtime.workspace.id
+        val me = runtime.connection.signerNpub
+        val matches = ScreenInvalidation.conversation(w, target.channelId)
+        runtime.store.liveQuery({ it.table == StoreTable.OUTBOX || it.table == StoreTable.THREADS || matches(it) }) {
+            val names = runtime.store.reader.people(runtime.connection.id, w).names
+            val threadId = target.threadId
+            val messages = if (threadId == null) {
+                runtime.store.reader.channelFeed(w, target.channelId, CONVERSATION_WINDOW).map { post ->
+                    messageView(post.message, me, names, post.message.threadId.takeIf { post.replyCount > 0 }, post.replyCount)
+                }
+            } else {
+                runtime.store.reader.threadMessages(w, threadId, CONVERSATION_WINDOW).map { messageView(it, me, names, null, 0) }
+            }
+            val pending = runtime.store.reader.outbox(target).map { item ->
+                PendingView(item.id, MentionCodec.plain(item.body), pendingState(item.state), item.lastError)
+            }
+            messages to pending
+        }
     }
 
     private suspend fun observeConversation(runtime: WorkspaceRuntime, target: ChatTarget) {
         conversationJob?.cancel()
         val ticket = ticket()
         val w = runtime.workspace.id
-        val me = runtime.connection.signerNpub
-        val matches = ScreenInvalidation.conversation(w, target.channelId)
         conversationJob = scope.launch {
-            runtime.store.liveQuery({ it.table == StoreTable.OUTBOX || it.table == StoreTable.THREADS || matches(it) }) {
-                val names = runtime.store.reader.people(runtime.connection.id, w).names
-                val threadId = target.threadId
-                val messages = if (threadId == null) {
-                    runtime.store.reader.channelFeed(w, target.channelId, CONVERSATION_WINDOW).map { post ->
-                        messageView(post.message, me, names, post.message.threadId.takeIf { post.replyCount > 0 }, post.replyCount)
-                    }
-                } else {
-                    runtime.store.reader.threadMessages(w, threadId, CONVERSATION_WINDOW).map { messageView(it, me, names, null, 0) }
-                }
-                val pending = runtime.store.reader.outbox(target).map { item ->
-                    PendingView(item.id, MentionCodec.plain(item.body), pendingState(item.state), item.lastError)
-                }
-                messages to pending
-            }.collect { (messages, pending) ->
+            conversationQuery(runtime, target).collect { (messages, pending) ->
                 publish(ticket) { s ->
                     if (s.chat?.let { it.workspaceId == w && it.channelId == target.channelId && it.threadId == target.threadId } != true) s
                     else s.copy(conversation = s.conversation.copy(loaded = true, messages = messages, pending = pending))
                 }
             }
         }
+    }
+
+    private suspend fun observePanel(runtime: WorkspaceRuntime, target: ChatTarget) {
+        panelJob?.cancel()
+        val ticket = ticket()
+        val w = runtime.workspace.id
+        panelJob = scope.launch {
+            conversationQuery(runtime, target).collect { (messages, pending) ->
+                publish(ticket) { s ->
+                    val panel = s.panel
+                    if (panel == null || panel.target.workspaceId != w || panel.target.channelId != target.channelId || panel.target.threadId != target.threadId) s
+                    else s.copy(panel = panel.copy(conversation = panel.conversation.copy(loaded = true, messages = messages, pending = pending)))
+                }
+            }
+        }
+    }
+
+    /** The tabs as shown: titles from local navigation, and which one is in front. */
+    private fun tabViews(runtime: WorkspaceRuntime, navigation: NavigationView, layout: WorkspaceLayout, chat: ChatTargetView?, titles: Map<String, String>): List<TabView> =
+        layout.tabs.mapNotNull { tab ->
+            val channel = navigation.channel(tab.channelId)
+            if (channel == null && navigation.loaded) return@mapNotNull null
+            val direct = navigation.groups.any { g -> g.directMessages && g.channels.any { it.id == tab.channelId } }
+            val channelTitle = (if (direct) "" else "#") + (channel?.label ?: "Channel")
+            val title = tab.threadId?.let { id ->
+                (titles[id] ?: "Thread") + " · " + channelTitle
+            } ?: channelTitle
+            TabView(
+                key = tab.key,
+                title = title,
+                active = chat != null && chat.workspaceId == runtime.workspace.id && tab.sameConversation(chat.channelId, chat.threadId),
+                unread = tab.threadId == null && channel?.unread == true,
+                hasPanel = tab.panelThreadId != null,
+            )
+        }
+
+    /** Titles of the thread tabs in [layout], read from the local store. */
+    private suspend fun threadTitles(runtime: WorkspaceRuntime, layout: WorkspaceLayout): Map<String, String> =
+        layout.tabs.mapNotNull { it.threadId }.associateWith { id ->
+            runCatching { runtime.store.reader.thread(runtime.workspace.id, id)?.title }.getOrNull().orEmpty()
+        }.filterValues { it.isNotBlank() }
+
+    /** Saves the tabs inside the workspace's own partition. Never while locked. */
+    private suspend fun saveLayout(runtime: WorkspaceRuntime) {
+        ensureCurrent()
+        runtime.store.writer.setState(layoutStateKey(runtime), WorkspaceLayout.encode(layout))
     }
 
     /** A targeted read of the open conversation at user priority, ahead of background work. */
@@ -624,6 +861,10 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         val runtime = activeRuntime()?.takeIf { it.workspace.id == chat.workspaceId } ?: return
         val target = ChatTarget(runtime.connection.id, chat.workspaceId, chat.channelId, chat.threadId)
         if (chat.sameConversation(current)) _state.update { s -> if (sealed || s.chat?.sameConversation(chat) != true) s else s.copy(draft = text) }
+        else _state.update { s ->
+            val panel = s.panel
+            if (sealed || panel == null || !panel.target.sameConversation(chat)) s else s.copy(panel = panel.copy(draft = text))
+        }
         val pending = PendingDraft(runtime, target, text)
         synchronized(gate) {
             if (sealed) return
@@ -654,13 +895,18 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     }
 
     /**
-     * Sends the composer text. The message and its outbox entry are written in
-     * one local transaction first; the outbox signs and sends it, retrying
-     * with the same request after a network failure.
+     * Sends the composer text of [from] (the conversation in front when null,
+     * or the thread in the panel). The message and its outbox entry are
+     * written in one local transaction first; the outbox signs and sends it,
+     * retrying with the same request after a network failure.
      */
-    fun send() = command(showWorking = false) {
-        val chat = _state.value.chat ?: return@command
-        val text = _state.value.draft
+    fun send(from: ChatTargetView? = null) = command(showWorking = false) {
+        val front = _state.value.chat ?: return@command
+        val panel = _state.value.panel
+        val inPanel = from != null && !from.sameConversation(front)
+        if (inPanel && (panel == null || !panel.target.sameConversation(from!!))) return@command
+        val chat = if (inPanel) panel!!.target else front
+        val text = if (inPanel) panel!!.draft else _state.value.draft
         if (text.isBlank()) return@command
         val runtime = activeRuntime() ?: throw UserProblem("That workspace is not open on this computer.")
         val c = runtime.connection; val w = runtime.workspace
@@ -677,7 +923,13 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         val snapshot = draftLock.withLock { runtime.store.writer.captureDraft(target, Draft(text, emptyList())) } ?: Draft("", emptyList(), revision = -1)
         ensureCurrent()
         runtime.outbox.send(text, emptyList(), target, c, w, expectedDraft = snapshot)
-        show { if (it.chat == chat) it.copy(draft = "") else it }
+        show { s ->
+            when {
+                !inPanel -> if (s.chat == chat) s.copy(draft = "") else s
+                s.panel?.target?.sameConversation(chat) == true -> s.copy(panel = s.panel.copy(draft = ""))
+                else -> s
+            }
+        }
     }
 
     /** Sends a failed message again with its original request. */
@@ -698,7 +950,15 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         ensureCurrent()
         when (val result = runtime.outbox.discard(item.id, restoreDraft = true, confirmedRequest = item.request)) {
             is OutboxRemoval.Removed -> {
-                result.draft?.let { draft -> show { s -> if (s.chat?.let { it.channelId == item.channelId && it.threadId == item.threadId } == true) s.copy(draft = draft.text) else s } }
+                result.draft?.let { draft ->
+                    show { s ->
+                        when {
+                            s.chat?.let { it.channelId == item.channelId && it.threadId == item.threadId } == true -> s.copy(draft = draft.text)
+                            s.panel?.target?.let { it.channelId == item.channelId && it.threadId == item.threadId } == true -> s.copy(panel = s.panel.copy(draft = draft.text))
+                            else -> s
+                        }
+                    }
+                }
                 if (runtime.canSend) runtime.outbox.kick(runtime.connection)
             }
             else -> throw UserProblem(removalProblem(result))
@@ -736,6 +996,9 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         _state.value.chat?.takeIf { it.workspaceId == w.id }?.let { chat ->
             fetchConversation(runtime, ChatTarget(c.id, w.id, chat.channelId, chat.threadId))
         }
+        _state.value.panel?.target?.takeIf { it.workspaceId == w.id }?.let { p ->
+            fetchConversation(runtime, ChatTarget(c.id, w.id, p.channelId, p.threadId))
+        }
         runtime.kickSenders()
     }
 
@@ -759,10 +1022,14 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
                     conversationKey != null && snapshot.queued.any { it.endsWith(conversationKey) }
                 val problem = conversationKey?.let { key -> snapshot.errors.entries.firstOrNull { it.key.endsWith(key) }?.value }
                 val anyProblem = snapshot.errors.values.firstOrNull()
+                val panelKey = _state.value.panel?.target?.let { p -> p.threadId?.let { WorkspaceSync.threadKey(p.workspaceId, it) } }
+                val panelFetching = panelKey != null && (snapshot.running.any { it.endsWith(panelKey) } || snapshot.queued.any { it.endsWith(panelKey) })
+                val panelProblem = panelKey?.let { key -> snapshot.errors.entries.firstOrNull { it.key.endsWith(key) }?.value }
                 publish(null) {
                     it.copy(
                         conversation = it.conversation.copy(fetching = fetching, fetchProblem = problem),
                         sync = SyncView(active = !snapshot.isIdle, problem = anyProblem),
+                        panel = it.panel?.copy(conversation = it.panel.conversation.copy(fetching = panelFetching, fetchProblem = panelProblem)),
                     )
                 }
             }
@@ -776,6 +1043,9 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     private fun activeRuntime(): WorkspaceRuntime? = _state.value.activeWorkspaceId?.let { runtimes.runtime(it) }
 
     private fun threadStateKey(runtime: WorkspaceRuntime) = "linux.chat.thread:${runtime.connection.id}:${runtime.workspace.id}"
+
+    /** The tabs of this account's workspace, in that workspace's own partition. */
+    private fun layoutStateKey(runtime: WorkspaceRuntime) = "linux.workspace.layout.v1:${runtime.connection.id}:${runtime.workspace.id}"
 
     private fun messageView(m: MessageRecord, me: String, names: Map<String, String>, threadId: String?, replies: Int): MessageView {
         val mine = m.senderNpub == me
@@ -845,7 +1115,7 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     suspend fun close() {
         lockJob?.join()
         flushDraft()
-        listOfNotNull(catalogJob, navigationJob, conversationJob, statusJob, draftJob).forEach { it.cancel() }
+        listOfNotNull(catalogJob, navigationJob, conversationJob, panelJob, statusJob, draftJob).forEach { it.cancel() }
         runtimes.close()
         engine.cancelAll()
         catalog.close()
@@ -875,11 +1145,15 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
 
     private class PendingDraft(val runtime: WorkspaceRuntime, val target: ChatTarget, val text: String)
 
+    /** Where a conversation opens: in the tab in front (or its existing tab), or in a new tab. */
+    private enum class Placement { Here, NewTab }
+
     companion object {
         const val FLIGHTDECK_PG = "flightdeck.pg"
         const val CORE_WORKSPACES = "workspaces.core.v1"
         const val CONVERSATION_WINDOW = 200
         const val DRAFT_SAVE_DELAY_MILLIS = 300L
+        val TABS_FULL = "${WorkspaceLayout.MAX_TABS} tabs are open. Close one (Ctrl+W) to open another."
 
         fun describe(e: Throwable): String = when (e) {
             is UserProblem -> e.message.orEmpty()

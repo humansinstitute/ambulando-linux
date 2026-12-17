@@ -23,6 +23,7 @@ This register lists what the Mac app does and where each capability stands on Li
 | Appearance System / Light / Dark | Settings › Appearance; System reads the XDG portal colour scheme | M1A | Done (local tests); portal reading not yet checked on a target |
 | `Amb` colour tokens, light and dark | `Theme.kt` uses the same values | M1A | Done (local tests) |
 | Section icons beside titles (SF Symbols) | Text-only strip | Later | Not started. *Gap:* needs a Linux icon set. |
+| Search (⌘F) | Ctrl+K palette searches tabs, channels and commands by name only | M2 | Partial. *Gap:* no message, task, document or file search |
 | Settings › diagnostics with a Workspace state block (Mac source build 118) | Diagnostics screen (Ctrl+Shift+D): build, platform, session, XDG paths, integration states, keyring, identity state and NStack connection counts, copyable report with the home folder shown as `~` | M1A, M1B | Done (local tests) |
 | Keyboard reachability and labels | Tab order, visible focus ring, F6 cycles strip/sidebar/content, labelled controls | M1A | Done (local tests) |
 | Unified Deck header, breadcrumb and greeting (Mac source build 282) | Home shows the open workspace, server and sync state, or "No workspace open" | M2 | Shell only |
@@ -68,6 +69,20 @@ Status as of build 4 (local integration). "Done (local tests)" here means tested
 | Local agent host (Pi Durable runtime, internet-off boundaries) | M1C or later | Not started; needs a Linux sandboxing design |
 | Native Wayland window | M1C | Not started. The app currently runs through XWayland on Hyprland; the artefact viewer runs natively on Wayland. |
 
+## Desktop workspace (M2, build 5)
+
+Status as of build 5 (local, provisional). "Done (local tests)" means offscreen Compose and session tests against Android's in-process NStack fixture, on macOS and in a disposable Ubuntu 24.04 container, at 1500, 1400, 1200, 960 and 480 px windows. Nothing has run on Omarchy or a real Ubuntu desktop. Native-ip reference compared at `fffc60b`. Details: `docs/desktop-workspace.md`.
+
+| Mac capability | Linux surface | Milestone | Status |
+| --- | --- | --- | --- |
+| Thread popout over Chat (Mac `ThreadView` popout, build 11 presenter) | Thread panel beside the channel, with its own messages, live updates, unsent replies and draft; over the conversation in narrow windows (**Back to #channel**, Escape); collapse (Ctrl+Backslash), close, open in a tab | M2 | Done (local tests). *Deliberate difference:* beside the channel when there is room, for tiled windows |
+| Retained tabs (Mac thread artefact tabs, browser tabs) | Conversation tabs per workspace: channel or thread, unique, at most 12, Ctrl+T new tab, Ctrl+W close, Ctrl+Tab/Ctrl+Page Up/Down, Alt+1–9, Ctrl+Shift+Page Up/Down to move; only the tab in front is observed | M2 | Done (local tests). *Deliberate difference:* the Mac has no conversation tabs; Ctrl+T is the new-tab palette while Linux has no in-app browser |
+| Resizable sidebar (`MacSidebarSizing` 168–380, remembered) and resizable split | Sidebar and thread panel dividers: pointer drag or keyboard (focus, Left/Right, Shift for larger steps); widths and collapse saved and clamped | M2 | Done (local tests) |
+| Menu-bar commands reachable by keyboard (`AmbulandoCommands`) | Command palette (Ctrl+K): tabs, channels, direct messages, other enabled workspaces and shell commands with shortcuts; only actions that work in the current state; nothing from a workspace while locked | M2 | Done (local tests). *Linux addition:* the Mac uses its menu bar |
+| Window restoration | Per-account, per-workspace tabs and panel thread restored from the workspace's own partition (IDs only, validated, bounded); pane widths from preferences. Window size and position are left to the compositor | M2 | Done (local tests) for tabs and panes. *Gap:* window geometry not saved |
+| Tiling-friendly layout | Pane plan by window width: inline sidebar and panel beside the conversation at half a 1920 px screen; panel over the conversation when the conversation would fall under 360 dp; compact overlay sidebar | M2 | Done (local tests at 480, 960, 1200, 1400 and 1500 px) |
+| Separate document, canvas, browser and chat windows | None | Later | Not started. *Gap:* multi-window needs one session owner shared by several windows; not designed |
+
 ## Workflows after M1 (M2 and later)
 
 | Mac capability | Status |
@@ -79,7 +94,7 @@ Status as of build 4 (local integration). "Done (local tests)" here means tested
 | Context outline | Not started |
 | Canvases and Excalidraw boards in their own windows | Not started |
 | Search (⌘F), notifications (⇧⌘N), personal inbox, chief of staff, routines | Not started |
-| Window restoration, tiling-friendly panels and tabs (task milestone M2) | Not started |
+| Window restoration, tiling-friendly panels and tabs (task milestone M2) | Done (local tests) in build 5; see "Desktop workspace (M2)" above. Window geometry and multi-window are gaps |
 | FIPS direct transport | Not started; scope is an open decision in `docs/architecture.md` |
 
 ## Mac features with no Linux counterpart planned

@@ -38,6 +38,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import studio.otherstuff.ambulando.linux.core.session.ConversationView
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
 import studio.otherstuff.ambulando.linux.core.session.MessageView
 import studio.otherstuff.ambulando.linux.core.session.PendingState
@@ -48,9 +58,17 @@ import studio.otherstuff.ambulando.linux.core.session.SessionState
  * The open conversation: a channel's posts or a thread's messages, unsent
  * messages and the composer. Everything shown comes from the local store;
  * opening a channel shows what is cached at once while its catch-up runs.
+ * A post's replies open in the thread panel beside it ([LinuxSession.openThreadPanel]).
  */
 @Composable
-fun ChatScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, modifier: Modifier = Modifier) {
+fun ChatScreen(
+    state: SessionState,
+    session: LinuxSession,
+    focus: FocusRegions,
+    modifier: Modifier = Modifier,
+    /** Set when a thread is open beside this conversation but its panel is collapsed: shows it again. */
+    onShowPanel: (() -> Unit)? = null,
+) {
     val colors = LocalAmbColors.current
     val chat = state.chat
     Column(modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp)) {
@@ -59,7 +77,11 @@ fun ChatScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, 
             Spacer(Modifier.padding(6.dp))
             Notice(state, session)
             Text(
-                if (state.activeWorkspace == null) "Open a workspace to see its channels." else "Choose a channel in the sidebar.",
+                when {
+                    state.activeWorkspace == null -> "Open a workspace to see its channels."
+                    state.tabs.isNotEmpty() -> "Choose a tab, or a channel in the sidebar (Ctrl+K to search)."
+                    else -> "Choose a channel in the sidebar (Ctrl+K to search)."
+                },
                 color = colors.mutedForeground, fontSize = 14.sp, modifier = Modifier.testTag("chat-empty"),
             )
             return@Column
@@ -71,7 +93,7 @@ fun ChatScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, 
             ScreenTitle(
                 if (chat.threadId == null) "#${chat.channelLabel}" else (chat.threadTitle?.takeIf { it.isNotBlank() } ?: "Thread"),
                 focus.content,
-                Modifier.testTag("screen-title"),
+                Modifier.weight(1f, fill = false).testTag("screen-title"),
             )
             Spacer(Modifier.weight(1f))
             val status = when {
@@ -79,25 +101,51 @@ fun ChatScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, 
                 state.conversation.fetching -> "Updating…"
                 else -> null
             }
-            status?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, modifier = Modifier.testTag("chat-status")) }
+            status?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("chat-status")) }
+            onShowPanel?.let { show ->
+                OutlinedButton(onClick = show, Modifier.testTag("show-thread-panel").semantics { contentDescription = "Show thread panel (Ctrl+Backslash)" }) { Text("Show thread") }
+            }
         }
         Spacer(Modifier.padding(4.dp))
         Notice(state, session)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            MessageList(state, session)
+            MessageList(
+                conversation = state.conversation,
+                conversationKey = chat,
+                inThread = chat.threadId != null,
+                session = session,
+                onOpenThread = { session.openThreadPanel(it) },
+                tag = "message-list",
+            )
         }
         HorizontalDivider(color = colors.border)
-        Composer(state, session)
+        Composer(
+            draft = state.draft,
+            label = if (chat.threadId != null) "Reply" else "Message #${chat.channelLabel}",
+            enabled = state.unlocked,
+            // The conversation this composer shows: text typed during a switch is kept with it.
+            onChange = { session.updateDraft(it, chat) },
+            onSend = { session.send(chat) },
+            tag = "composer",
+            sendTag = "send",
+            focusRequester = focus.composer,
+        )
     }
 }
 
 @Composable
-private fun MessageList(state: SessionState, session: LinuxSession) {
+internal fun MessageList(
+    conversation: ConversationView,
+    conversationKey: Any?,
+    inThread: Boolean,
+    session: LinuxSession,
+    onOpenThread: (String) -> Unit,
+    tag: String,
+) {
     val colors = LocalAmbColors.current
-    val conversation = state.conversation
     val listState = rememberLazyListState()
     val total = conversation.messages.size + conversation.pending.size
-    LaunchedEffect(state.chat, total) { if (total > 0) listState.scrollToItem(total - 1) }
+    LaunchedEffect(conversationKey, total) { if (total > 0) listState.scrollToItem(total - 1) }
     if (!conversation.loaded) {
         Text("Loading saved messages…", color = colors.mutedForeground, fontSize = 13.sp)
         return
@@ -105,20 +153,22 @@ private fun MessageList(state: SessionState, session: LinuxSession) {
     if (total == 0) {
         Text(
             if (conversation.fetching) "Loading messages…" else "No messages yet.",
-            color = colors.mutedForeground, fontSize = 13.sp, modifier = Modifier.testTag("chat-no-messages"),
+            color = colors.mutedForeground, fontSize = 13.sp, modifier = Modifier.testTag("$tag-empty"),
         )
         return
     }
-    LazyColumn(Modifier.fillMaxSize().testTag("message-list"), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(conversation.messages, key = { it.id }) { message -> MessageRow(message, inThread = state.chat?.threadId != null, session) }
-        items(conversation.pending, key = { "pending-" + it.id }) { pending -> PendingRow(pending, session) }
+    LazyColumn(Modifier.fillMaxSize().testTag(tag), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(conversation.messages, key = { it.id }) { message -> MessageRow(message, inThread, onOpenThread, tag) }
+        items(conversation.pending, key = { "pending-" + it.id }) { pending -> PendingRow(pending, session, tag) }
     }
 }
 
 @Composable
-private fun MessageRow(message: MessageView, inThread: Boolean, session: LinuxSession) {
+private fun MessageRow(message: MessageView, inThread: Boolean, onOpenThread: (String) -> Unit, listTag: String) {
     val colors = LocalAmbColors.current
-    Column(Modifier.fillMaxWidth().testTag("message-${message.id}")) {
+    // The main list keeps its original tags; the panel's are prefixed so both can be on screen together.
+    val prefix = if (listTag == "message-list") "" else "$listTag-"
+    Column(Modifier.fillMaxWidth().testTag("${prefix}message-${message.id}")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(message.sender, color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(displayTime(message.createdAt), color = colors.faint, fontSize = 11.sp)
@@ -127,12 +177,16 @@ private fun MessageRow(message: MessageView, inThread: Boolean, session: LinuxSe
         val thread = message.threadId
         if (!inThread && thread != null && message.replyCount > 0) {
             val label = if (message.replyCount == 1) "1 reply" else "${message.replyCount} replies"
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
             Text(
                 label,
-                Modifier.clickable { session.openThread(thread) }
-                    .semantics { contentDescription = "Open thread, $label" }
-                    .testTag("open-thread-${message.id}")
-                    .padding(top = 2.dp),
+                Modifier
+                    .border(2.dp, if (focused) colors.focusRing else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onOpenThread(thread) }
+                    .semantics { contentDescription = "Open thread beside the channel, $label" }
+                    .testTag("${prefix}open-thread-${message.id}")
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 color = colors.link, fontSize = 12.sp,
             )
         }
@@ -140,8 +194,9 @@ private fun MessageRow(message: MessageView, inThread: Boolean, session: LinuxSe
 }
 
 @Composable
-private fun PendingRow(pending: PendingView, session: LinuxSession) {
+private fun PendingRow(pending: PendingView, session: LinuxSession, listTag: String) {
     val colors = LocalAmbColors.current
+    val prefix = if (listTag == "message-list") "" else "$listTag-"
     val label = when (pending.state) {
         PendingState.Waiting -> "Waiting to send"
         PendingState.Sending -> "Sending…"
@@ -149,39 +204,49 @@ private fun PendingRow(pending: PendingView, session: LinuxSession) {
         PendingState.Failed -> "Not sent" + (pending.problem?.let { ": $it" } ?: "")
     }
     Column(
-        Modifier.fillMaxWidth().background(colors.sidebar, RoundedCornerShape(AmbMetrics.radiusControl)).padding(8.dp).testTag("pending-${pending.id}"),
+        Modifier.fillMaxWidth().background(colors.sidebar, RoundedCornerShape(AmbMetrics.radiusControl)).padding(8.dp).testTag("${prefix}pending-${pending.id}"),
     ) {
         Text("You · $label", color = if (pending.state == PendingState.Failed) colors.warning else colors.mutedForeground, fontSize = 12.sp)
         SelectionContainer { Text(pending.body, color = colors.foreground, fontSize = 14.sp) }
         if (pending.state == PendingState.Failed || pending.state == PendingState.Retrying) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                OutlinedButton(onClick = { session.retry(pending.id) }, Modifier.testTag("retry-${pending.id}")) { Text("Retry") }
+                OutlinedButton(onClick = { session.retry(pending.id) }, Modifier.testTag("${prefix}retry-${pending.id}")) { Text("Retry") }
                 OutlinedButton(onClick = { session.editPending(pending.id) }) { Text("Edit") }
-                OutlinedButton(onClick = { session.removePending(pending.id) }, Modifier.testTag("remove-${pending.id}")) { Text("Remove") }
+                OutlinedButton(onClick = { session.removePending(pending.id) }, Modifier.testTag("${prefix}remove-${pending.id}")) { Text("Remove") }
             }
         }
     }
 }
 
+/** A composer: Enter sends, Shift+Enter starts a new line. Its text is the durable draft of one conversation. */
 @Composable
-private fun Composer(state: SessionState, session: LinuxSession) {
-    val canSend = state.unlocked && state.draft.isNotBlank()
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+internal fun Composer(
+    draft: String,
+    label: String,
+    enabled: Boolean,
+    onChange: (String) -> Unit,
+    onSend: () -> Unit,
+    tag: String,
+    sendTag: String,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+) {
+    val canSend = enabled && draft.isNotBlank()
+    Row(modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
-            value = state.draft,
-            // The conversation this composer shows: text typed during a switch is kept with it.
-            onValueChange = { session.updateDraft(it, state.chat) },
-            label = { Text(if (state.chat?.threadId != null) "Reply" else "Message #${state.chat?.channelLabel.orEmpty()}") },
-            modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 200.dp).testTag("composer")
+            value = draft,
+            onValueChange = onChange,
+            label = { Text(label, maxLines = 1) },
+            modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 200.dp).testTag(tag)
+                .let { m -> if (focusRequester != null) m.focusRequester(focusRequester) else m }
                 .onPreviewKeyEvent { event ->
-                    // Enter sends; Shift+Enter starts a new line.
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
-                        if (canSend) session.send()
+                        if (canSend) onSend()
                         true
                     } else false
                 },
         )
-        Button(onClick = { session.send() }, enabled = canSend, modifier = Modifier.width(96.dp).testTag("send")) { Text("Send") }
+        Button(onClick = onSend, enabled = canSend, modifier = Modifier.width(96.dp).testTag(sendTag)) { Text("Send") }
     }
 }
 

@@ -30,6 +30,8 @@ data class ShellState(
     val widthClass: WidthClass = WidthClass.Expanded,
     /** In a compact window the sidebar is a temporary overlay, not a preference. */
     val compactSidebarOpen: Boolean = false,
+    /** The command palette, when open (Ctrl+K, or Ctrl+T to open the choice in a new tab). Never open while locked. */
+    val palette: PaletteRequest? = null,
 ) {
     val stripSections: List<AppSection> get() = AppSection.strip(preferences.sections)
 
@@ -55,6 +57,9 @@ data class ShellState(
     }
 }
 
+/** An open command palette. [newTab] opens a chosen conversation in a new tab rather than the one in front. */
+data class PaletteRequest(val newTab: Boolean = false)
+
 sealed interface ShellCommand {
     /** Ctrl+[number]: the numbered strip section, if there is one. */
     data class GoToNumberedSection(val number: Int) : ShellCommand
@@ -78,6 +83,24 @@ sealed interface ShellCommand {
 
     /** Refresh Data (Mac ⌘R) for the workspace in front. Performed by the account session. */
     data object RefreshData : ShellCommand
+
+    /** Ctrl+K (or Ctrl+T, choosing for a new tab): the command palette. */
+    data class OpenPalette(val newTab: Boolean = false) : ShellCommand
+    data object ClosePalette : ShellCommand
+
+    /** Collapses or restores the thread panel beside the conversation (Ctrl+Backslash). The thread stays open. */
+    data object TogglePanel : ShellCommand
+    data class ResizeSidebar(val width: Float) : ShellCommand
+    data class ResizePanel(val width: Float) : ShellCommand
+
+    // Conversation tabs. Performed by the account session (tabs belong to the workspace); the shell state is unchanged.
+    data object NextTab : ShellCommand
+    data object PreviousTab : ShellCommand
+    data object CloseTab : ShellCommand
+    /** Alt+[number]: the numbered tab, if there is one. */
+    data class SelectTab(val number: Int) : ShellCommand
+    /** Ctrl+Shift+Page Up/Down: moves the tab in front left (−1) or right (+1). */
+    data class MoveTab(val delta: Int) : ShellCommand
 }
 
 object ShellReducer {
@@ -94,7 +117,14 @@ object ShellReducer {
         } else {
             state.withPreferences(state.preferences.copy(sidebarVisible = !state.preferences.sidebarVisible))
         }
-        ShellCommand.CloseOverlays -> state.copy(compactSidebarOpen = false)
+        ShellCommand.CloseOverlays -> state.copy(compactSidebarOpen = false, palette = null)
+        is ShellCommand.OpenPalette -> state.copy(palette = PaletteRequest(command.newTab), compactSidebarOpen = false)
+        ShellCommand.ClosePalette -> state.copy(palette = null)
+        ShellCommand.TogglePanel -> state.withPreferences(state.preferences.copy(panelCollapsed = !state.preferences.panelCollapsed))
+        is ShellCommand.ResizeSidebar -> state.withPreferences(state.preferences.copy(sidebarWidth = PaneSizing.clampSidebar(command.width)))
+        is ShellCommand.ResizePanel -> state.withPreferences(state.preferences.copy(panelWidth = PaneSizing.clampPanel(command.width)))
+        // Lock leaves nothing of the workspace open in the shell: the palette lists channels, so it closes.
+        ShellCommand.Lock -> state.copy(palette = null, compactSidebarOpen = false)
         ShellCommand.TextLarger -> state.withTextStep(state.preferences.textScaleStep + 1)
         ShellCommand.TextSmaller -> state.withTextStep(state.preferences.textScaleStep - 1)
         ShellCommand.TextReset -> state.withTextStep(0)
@@ -104,7 +134,8 @@ object ShellReducer {
             widthClass = command.widthClass,
             compactSidebarOpen = state.compactSidebarOpen && command.widthClass == WidthClass.Compact,
         )
-        is ShellCommand.CycleFocus, ShellCommand.Lock, ShellCommand.RefreshData -> state
+        is ShellCommand.CycleFocus, ShellCommand.RefreshData,
+        ShellCommand.NextTab, ShellCommand.PreviousTab, ShellCommand.CloseTab, is ShellCommand.SelectTab, is ShellCommand.MoveTab -> state
     }
 
     private fun open(state: ShellState, route: Route): ShellState {

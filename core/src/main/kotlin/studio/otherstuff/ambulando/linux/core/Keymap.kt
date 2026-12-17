@@ -38,7 +38,16 @@ object Keymap {
         Shortcut(listOf(KeyChord("0", ctrl = true)), "Actual text size") { ShellCommand.TextReset },
         Shortcut(listOf(KeyChord("F6")), "Move focus to next area (strip, sidebar, content)") { ShellCommand.CycleFocus(forward = true) },
         Shortcut(listOf(KeyChord("F6", shift = true)), "Move focus to previous area") { ShellCommand.CycleFocus(forward = false) },
-        Shortcut(listOf(KeyChord("Escape")), "Close the sidebar overlay") { ShellCommand.CloseOverlays },
+        Shortcut(listOf(KeyChord("K", ctrl = true)), "Command palette") { ShellCommand.OpenPalette() },
+        Shortcut(listOf(KeyChord("T", ctrl = true)), "Open a conversation in a new tab") { ShellCommand.OpenPalette(newTab = true) },
+        Shortcut(listOf(KeyChord("W", ctrl = true)), "Close the conversation tab") { ShellCommand.CloseTab },
+        Shortcut(listOf(KeyChord("Tab", ctrl = true), KeyChord("PageDown", ctrl = true)), "Next tab") { ShellCommand.NextTab },
+        Shortcut(listOf(KeyChord("Tab", ctrl = true, shift = true), KeyChord("PageUp", ctrl = true)), "Previous tab") { ShellCommand.PreviousTab },
+        Shortcut(listOf(KeyChord("1", alt = true)), "Open numbered tab (Alt+1 to Alt+9)") { ShellCommand.SelectTab(it) },
+        Shortcut(listOf(KeyChord("PageUp", ctrl = true, shift = true)), "Move tab left") { ShellCommand.MoveTab(-1) },
+        Shortcut(listOf(KeyChord("PageDown", ctrl = true, shift = true)), "Move tab right") { ShellCommand.MoveTab(1) },
+        Shortcut(listOf(KeyChord("\\", ctrl = true)), "Collapse or show the thread panel") { ShellCommand.TogglePanel },
+        Shortcut(listOf(KeyChord("Escape")), "Close the palette or sidebar overlay") { ShellCommand.CloseOverlays },
     )
 
     /** The command for [chord], or null when the key is not a shortcut. */
@@ -46,6 +55,9 @@ object Keymap {
         val normalized = chord.copy(key = chord.key.uppercaseIfLetter())
         if (normalized.ctrl && !normalized.alt && !normalized.shift && normalized.key in digits) {
             return ShellCommand.GoToNumberedSection(normalized.key.toInt())
+        }
+        if (normalized.alt && !normalized.ctrl && !normalized.shift && normalized.key in digits) {
+            return ShellCommand.SelectTab(normalized.key.toInt())
         }
         // Shift is part of producing "+" on most layouts, so accept Ctrl+Shift+= and Ctrl+Shift++ too.
         if (normalized.ctrl && !normalized.alt && normalized.key in setOf("=", "+")) return ShellCommand.TextLarger

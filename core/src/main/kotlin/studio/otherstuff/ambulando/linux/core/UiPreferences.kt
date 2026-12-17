@@ -39,6 +39,12 @@ data class UiPreferences(
     val showChat: Boolean = true,
     val showAgents: Boolean = false,
     val showContext: Boolean = false,
+    /** Inline sidebar width (dp), set by dragging or keyboard-resizing its divider. */
+    val sidebarWidth: Float = PaneSizing.SIDEBAR_DEFAULT,
+    /** Thread panel width (dp) beside a conversation. */
+    val panelWidth: Float = PaneSizing.PANEL_DEFAULT,
+    /** The thread panel is collapsed: the thread stays open and the conversation takes the width. */
+    val panelCollapsed: Boolean = false,
 ) {
     val sections: SectionVisibility get() = SectionVisibility(chat = showChat, agents = showAgents, context = showContext)
 
@@ -63,7 +69,11 @@ data class UiPreferences(
         /** Decodes saved preferences. Unknown fields from newer builds are ignored. */
         fun decode(text: String): UiPreferences {
             val decoded = json.decodeFromString(serializer(), text)
-            return decoded.copy(textScaleStep = TextScale.clamp(decoded.textScaleStep))
+            return decoded.copy(
+                textScaleStep = TextScale.clamp(decoded.textScaleStep),
+                sidebarWidth = PaneSizing.clampSidebar(decoded.sidebarWidth),
+                panelWidth = PaneSizing.clampPanel(decoded.panelWidth),
+            )
         }
     }
 }

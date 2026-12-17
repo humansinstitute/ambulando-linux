@@ -28,6 +28,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusGroup
@@ -42,6 +44,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import studio.otherstuff.ambulando.linux.core.AppSection
+import studio.otherstuff.ambulando.linux.core.PanePlan
+import androidx.compose.ui.unit.Dp
 import studio.otherstuff.ambulando.linux.core.Route
 import studio.otherstuff.ambulando.linux.core.ShellCommand
 import studio.otherstuff.ambulando.linux.core.ShellState
@@ -74,7 +78,7 @@ fun AmbulandoApp(controller: AppController, focus: FocusRegions) {
                     account != null && identity is IdentityView.Locked -> LockedShell(focus) { UnlockScreen(session, account, focus) }
                     account != null && identity is IdentityView.Unavailable -> LockedShell(focus) { IdentityUnavailableScreen(identity, session, account, focus) }
                     // Render with the measured width class immediately, so the first frame is already adaptive.
-                    else -> Shell(state.copy(widthClass = widthClass), controller, focus)
+                    else -> Shell(state.copy(widthClass = widthClass), controller, focus, maxWidth)
                 }
             }
         }
@@ -94,19 +98,36 @@ private fun LockedShell(focus: FocusRegions, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Shell(state: ShellState, controller: AppController, focus: FocusRegions) {
+private fun Shell(state: ShellState, controller: AppController, focus: FocusRegions, windowWidth: Dp) {
     val colors = LocalAmbColors.current
+    val session by controller.sessionState.collectAsState()
+    val chatInFront = state.route == Route.Section(AppSection.Chat) && controller.session != null && session.unlocked
+    // Widths for this window: tiled halves keep the thread beside the conversation, narrower windows put it over.
+    val plan = PanePlan.of(state, windowWidth.value, panelOpen = chatInFront && session.panel != null)
+    if (!chatInFront) focus.panelShown = false
+    // When the palette closes, keyboard focus returns to the conversation's composer (or the content heading).
+    val paletteOpen = state.palette != null
+    var paletteWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(paletteOpen) {
+        if (paletteOpen) paletteWasOpen = true
+        else if (paletteWasOpen) {
+            paletteWasOpen = false
+            if (runCatching { focus.composer.requestFocus() }.isFailure) runCatching { focus.content.requestFocus() }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         NavigationStrip(state, controller, focus)
         HorizontalDivider(color = colors.border)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Row(Modifier.fillMaxSize()) {
-                if (state.sidebarMode == SidebarMode.Inline) {
-                    val width = if (state.widthClass == WidthClass.Expanded) AmbMetrics.sidebarWidthExpanded else AmbMetrics.sidebarWidthMedium
-                    Sidebar(state, controller, focus, Modifier.width(width).fillMaxHeight())
-                    VerticalDivider(color = colors.border)
+                if (plan.sidebar == SidebarMode.Inline) {
+                    Sidebar(state, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
+                    ResizeHandle(plan.sidebarWidth, grow = 1, description = "Resize sidebar", tag = "sidebar-divider") {
+                        controller.dispatch(ShellCommand.ResizeSidebar(it))
+                    }
                 }
-                Content(state, controller, focus, Modifier.weight(1f).fillMaxHeight())
+                Content(state, plan, controller, focus, Modifier.weight(1f).fillMaxHeight())
             }
             if (state.sidebarMode == SidebarMode.Overlay) {
                 Box(
@@ -117,9 +138,14 @@ private fun Shell(state: ShellState, controller: AppController, focus: FocusRegi
                         }
                         .semantics { contentDescription = "Close sidebar" },
                 )
-                Sidebar(state, controller, focus, Modifier.width(AmbMetrics.sidebarWidthMedium).fillMaxHeight())
+                Sidebar(state, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
             }
         }
+    }
+    // Over everything, including the sidebar overlay. Only an open shell can show it: the lock screen replaces the shell.
+    if (state.palette != null && (controller.session == null || session.unlocked || session.identity == IdentityView.None)) {
+        CommandPaletteOverlay(state, session, controller, windowWidth)
+    }
     }
 }
 
@@ -242,13 +268,13 @@ private fun WorkspaceSidebar(state: ShellState, controller: AppController) {
 }
 
 @Composable
-private fun Content(state: ShellState, controller: AppController, focus: FocusRegions, modifier: Modifier) {
+private fun Content(state: ShellState, plan: PanePlan, controller: AppController, focus: FocusRegions, modifier: Modifier) {
     val session by controller.sessionState.collectAsState()
     val account = controller.session
-    // Chat owns its own scrolling (message list and composer), so it is not inside the scrolling column.
+    // Chat owns its own scrolling (tabs, message lists and composers), so it is not inside the scrolling column.
     if (account != null && session.unlocked && state.route == Route.Section(AppSection.Chat)) {
         Box(modifier.testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
-            ChatScreen(session, account, focus)
+            ChatWorkspace(state, plan, session, account, controller, focus, Modifier.fillMaxSize())
         }
         return
     }
