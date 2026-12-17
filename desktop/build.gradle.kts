@@ -125,7 +125,10 @@ val libraryJarNames = runtimeArtifacts.map { artifacts ->
 tasks.register<Sync>("linuxAppImage") {
     group = "distribution"
     description = "Assembles the Linux app image installed by packaging/linux/install.sh."
-    into(linuxAppDir.map { it.dir("ambulando") })
+    val imageDir = linuxAppDir.map { it.dir("ambulando") }
+    into(imageDir)
+    // jlink writes read-only legal files, which a copy cannot overwrite: start each rebuild from an empty image.
+    doFirst { imageDir.get().asFile.deleteRecursively() }
     from(tasks.jar) { into("lib") }
     duplicatesStrategy = DuplicatesStrategy.FAIL
     val jarNames = libraryJarNames // a local reference keeps the configuration cache free of script objects
