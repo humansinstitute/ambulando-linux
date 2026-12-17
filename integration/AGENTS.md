@@ -15,5 +15,5 @@
 ## Verify
 
 - `grep -rEn '(password|secret|nsec|token)\s*=\s*"' integration/src` prints nothing.
-- Once a Gradle project exists, `./gradlew :integration:test` passes using fakes only, with no D-Bus session and no display.
+- `./gradlew :integration:test` passes using fakes only, with no D-Bus session and no display.
 - Each adapter's doc names the target (Omarchy, Ubuntu) on which a real-session check was run, and the date.

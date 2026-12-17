@@ -16,5 +16,5 @@
 ## Verify
 
 - `git check-ignore -q packaging/out/x` exits 0 and `git ls-files packaging/out` is empty.
-- `grep -rEIn 'BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE|nsec1' packaging` prints nothing.
+- `grep -rEIn --exclude=AGENTS.md 'BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE|nsec1' packaging` prints nothing.
 - Each release note lists artefact names, versions, SHA-256 sums, the target and result of the install test, and the runtime dependency list.

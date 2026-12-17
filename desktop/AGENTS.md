@@ -15,5 +15,5 @@
 ## Verify
 
 - `grep -rEn 'import .*(okhttp3|java\.net\.http|sqlite)' desktop/src` prints nothing; those belong in `core/`.
-- Once a Gradle project exists, `./gradlew :desktop:test` passes headless, and a task-owned run on a real Omarchy target is reported separately from headless results.
+- `./gradlew :desktop:test` passes headless, and a task-owned run on a real Omarchy target is reported separately from headless results.
 - Screens affected by a change were compared against the Mac reference and the result is recorded in the handoff.

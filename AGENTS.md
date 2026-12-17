@@ -6,7 +6,7 @@ Ambulando Linux is the desktop client for Linux. It is a Kotlin Compose Desktop 
 
 - **Scope:** Linux only. Do not add Windows, macOS, Android or iOS targets here.
 - **Functional reference:** the Mac app in `~/code/ambulando/native-ip` (SwiftUI, repository `humansinstitute/ambulando-swift`). Match its behaviour and information architecture; do not copy Swift code.
-- **Reuse candidate:** the Android JVM `core` module in `~/code/ambulando/android/core`. It is plain Kotlin/JVM 21 with no `android.*` imports. Reuse is a decision to verify per package (see `core/AGENTS.md`), not an assumption.
+- **Shared logic:** the Android JVM `core` module in `~/code/ambulando/android/core` (plain Kotlin/JVM 21, no `android.*` imports). Consume it read-only as a pinned dependency (composite build of a recorded commit, or a published artefact), never by copying source. Verify each package you rely on with its tests at the pin (see `core/AGENTS.md` and `docs/android-core-reuse.md`).
 - **Authority:** NStack owns shared records, revisions, storage, permissions and sync. Autopilot is the agent runtime. Ambulando owns its application formats and business rules. Tower is the former name of NStack; keep exact historical paths and identifiers until verified renamed.
 - **Architecture reference:** `docs/architecture.md` summarises the Wingman Suite architecture whiteboard and records the version read. Re-read the latest saved whiteboard before any change to component responsibilities or shared contracts, and report material conflicts instead of resolving them silently.
 - **Siblings are read-only:** never edit `android`, `native-ip`, `sol` or other sibling repositories from this one. Propose changes to their owners.
@@ -44,7 +44,8 @@ Worker briefs, handoffs, run-specific evidence and device records go only in Git
 
 ## Build and verification
 
-- JDK 21 toolchain, matching Android `core`. Gradle builds use the wrapper once added; this bootstrap contains no Gradle project yet.
+- JDK 21 toolchain, matching Android `core`. Build with the wrapper only: `./gradlew build` runs every module's tests headless. `docs/build-and-test.md` lists the checks and how to run them.
+- The version has one source: `ambulando.version` and `ambulando.build` in `gradle.properties`. Raise `ambulando.build` for every change delivered to a target; `install.sh` refuses to downgrade.
 - Do not claim a feature works without running it. Distinguish source-complete, tested locally, and verified on a real Omarchy or Ubuntu target.
 - Build work requires an Opus 5.5 worker. Bootstrap and documentation work does not.
 
