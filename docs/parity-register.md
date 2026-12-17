@@ -53,13 +53,20 @@ Status as of build 3. "Done (local tests)" means tested against an in-process NS
 
 ## Browser, Autopilot and local agents (M1C)
 
+Status as of build 4 (local integration). "Done (local tests)" here means tested with Android's in-process NStack fixture and fakes on macOS and Linux, and the viewer checked live in a disposable Ubuntu 24.04 container (Xvfb and headless sway). Nothing has run on Omarchy, on a real Ubuntu desktop, on a live NStack or against a live Autopilot.
+
 | Mac capability | Milestone | Status |
 | --- | --- | --- |
-| In-app browser tabs with NIP-07 signing (⌘T, ⇧⌘B) | M1C | Not started |
-| WApps and napplets (Apps) | M1C | Not started |
-| Agents section; nStack agent setup over HTTPS | M1C | Not started |
+| Open an HTML artefact in its own window (Mac independent artefact window, `WKWebView` with the shared CSP) | M1C | Done (local tests, container). Artefacts lists HTML artefacts of the open channel or workspace from local state, refreshes that channel's scope at user priority, and opens the exact saved revision (digest re-checked) in a separate sandboxed WebKitGTK 6.0 viewer window. *Deliberate difference:* the viewer is a separate process and window, not a pane of the app, so the app UI stays Compose |
+| Artefact viewer isolation (no network, storage, bridge, popups or navigation; external links only after confirmation) | M1C | Done (container): zero sentinel requests from the viewer on X11 and Wayland, the unprotected control reaches the sentinel, the web process runs in separate namespaces with seccomp. Confirmed HTTPS links open through the XDG OpenURI portal (portal not yet checked on a desktop) |
+| Viewer windows close on Lock, account or workspace change, quit and app crash | M1C | Done (local tests, container: app close, Lock with the real session, and SIGKILL of the app process leave no viewer or web process) |
+| Whiteboards, System Flows, editing and comments on artefacts | M2 | Not started; Artefacts counts them but does not open them |
+| In-app browser tabs with NIP-07 signing (⌘T, ⇧⌘B) | Later | Not started |
+| WApps and napplets (Apps) | Later | Not started |
+| Agents section: Autopilot health and agents (Mac `AgentsView`, control-plane reads) | M1C | Done (local tests): stored connections from typed NStack records with the Mac's identity checks, target precedence address › stored › advertised, reads signed by the unlocked account for the workspace owner. Read only |
+| nStack agent setup over HTTPS; instructing agents | Later | Not started (no agent commands are sent) |
 | Local agent host (Pi Durable runtime, internet-off boundaries) | M1C or later | Not started; needs a Linux sandboxing design |
-| Native Wayland window | M1C | Not started. The app currently runs through XWayland on Hyprland. |
+| Native Wayland window | M1C | Not started. The app currently runs through XWayland on Hyprland; the artefact viewer runs natively on Wayland. |
 
 ## Workflows after M1 (M2 and later)
 
@@ -67,7 +74,7 @@ Status as of build 3. "Done (local tests)" means tested against an in-process NS
 | --- | --- |
 | Deck: Daily Briefing, Latest updates (All/Unread/Mine, filters, search), Goals, Pinned, In progress, Canvases | Not started |
 | Tasks list and board, detail, state, comments, Reminders | Not started |
-| Artefacts: rich document reader and editor, comments, versions and export; thread artefact tabs | Not started |
+| Artefacts: rich document reader and editor, comments, versions and export; thread artefact tabs | Not started (HTML artefacts open read-only since M1C) |
 | Files: folders, preview, upload and download, transfers | Not started |
 | Context outline | Not started |
 | Canvases and Excalidraw boards in their own windows | Not started |

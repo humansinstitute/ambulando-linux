@@ -15,7 +15,7 @@ cd ambulando-linux
 
 | Option | Effect |
 | --- | --- |
-| `--install-deps` | Installs the build and runtime dependencies after showing the command (safe to repeat; existing packages are kept). Omarchy and Arch: `pacman -S --needed jdk21-openjdk git libglvnd fontconfig libsecret gnome-keyring`. Ubuntu: `apt-get install openjdk-21-jdk git libegl1 libgl1 fontconfig libsecret-tools gnome-keyring`. |
+| `--install-deps` | Installs the build and runtime dependencies after showing the command (safe to repeat; existing packages are kept). Omarchy and Arch: `pacman -S --needed jdk21-openjdk git libglvnd fontconfig libsecret gnome-keyring webkitgtk-6.0 python-gobject bubblewrap xdg-dbus-proxy`. Ubuntu: `apt-get install openjdk-21-jdk git libegl1 libgl1 fontconfig libsecret-tools gnome-keyring gir1.2-webkit-6.0 gir1.2-gtk-4.0 python3-gi bubblewrap xdg-dbus-proxy`. |
 | `--skip-tests` | Builds without running the automated tests. |
 | `--reinstall` | Allows reinstalling the build number that is already active. |
 | `--prefix DIR` | Installs under `DIR/share` and `DIR/bin` instead of the user locations. |
@@ -28,6 +28,7 @@ cd ambulando-linux
 | --- | --- |
 | `$XDG_DATA_HOME/ambulando/versions/<version>-<build>/` | App image with its own Java 21 runtime, plus `INSTALL_INFO` (version, build, commit, target, time) |
 | `$XDG_DATA_HOME/ambulando/current` | Link to the active version, switched with a single rename |
+| `…/versions/<version>-<build>/libexec/artefact-host/artefact-host.py` | The sandboxed HTML artefact viewer (M1C), run by the app as `python3 -I`; not executable on its own |
 | `~/.local/bin/ambulando` | Launcher that runs the active version |
 | `$XDG_DATA_HOME/applications/studio.otherstuff.ambulando.desktop` | App menu entry (Omarchy's launcher and GNOME both read it) |
 | `$XDG_DATA_HOME/icons/hicolor/{256x256,512x512}/apps/studio.otherstuff.ambulando.png` | Icon |
@@ -50,7 +51,9 @@ Since build 2 the app keeps the identity in the desktop's Secret Service through
 
 Other runtime dependencies come from the desktop: an X11 display, or XWayland under Wayland, plus fontconfig and the EGL and OpenGL libraries (`libEGL.so.1`, `libGL.so.1`) that the Compose renderer loads. Software rendering works. `install.sh` warns if those libraries are missing. The launcher sets `_JAVA_AWT_WM_NONREPARENTING=1`; tiling compositors such as Hyprland need it or Java windows can stay blank. The window class is `ambulando`, for Hyprland window rules and `StartupWMClass`.
 
-Native Wayland is not supported yet; the app runs through XWayland. Notifications and URL handling are not used yet (see Diagnostics in the app).
+Since build 4 the app opens HTML artefacts in a separate viewer process: the system `python3` with PyGObject, GTK 4 and WebKitGTK 6.0, with WebKit's bubblewrap sandbox for the web content (packages above). The viewer is the only non-Compose window and renders only an artefact's own HTML. If any of these is missing, or no display is reachable, the viewer refuses to start and Artefacts says what to install; `install.sh` warns when bubblewrap or the WebKitGTK 6.0 bindings are missing. The viewer runs natively on Wayland, or on X11.
+
+Native Wayland is not supported yet for the main window; the app runs through XWayland. Notifications and URL handling are not used yet (see Diagnostics in the app).
 
 ## Verification status
 
@@ -89,3 +92,15 @@ Build 2 graphical check (2026-12-17) in an isolated Ubuntu 24.04.5 arm64 VM with
 Not covered: reading or sending chat on a live server (no test channel was designated), the keyring unlock prompt of a login session, and GPU rendering (the VM has no 3D device; Skia used its software fallback).
 
 Arch's `jdk21-openjdk` (jmods, `jlink`) and the pacman dependency command have not been exercised: Docker Hub was unreachable from the development machine, so no Arch container ran. They are the first things to check on an Omarchy target.
+
+Results for build 4 (M1C local integration, 2026-12-17), in a disposable Ubuntu 24.04.5 arm64 container (verified Ubuntu base, no host mounts). A container is not a desktop session:
+
+| Check | Result |
+| --- | --- |
+| Clean `./gradlew build` | Passed: core 83, integration 48 (8 live tests skipped), desktop 14 |
+| `./install.sh --skip-tests`, then `--reinstall` twice after source changes | Installed build 4 with `libexec/artefact-host/artefact-host.py` (0644). The first reinstall exposed a build 1–3 bug: rebuilding an existing app image failed on jlink's read-only legal files, which would also have broken `update.sh`; `linuxAppImage` now starts from an empty image, and repeated rebuilds pass |
+| `--install-deps --dry-run` | Lists the viewer packages for Ubuntu |
+| `tests/artefact-host-live.sh` with the installed helper, Xvfb (X11) and headless sway (Wayland) | X11 5 of 5 (real XTEST pointer and key input reached the artefact), Wayland 4 of 4 (input skipped: no input devices). No request from the viewer reached the loopback sentinel; the unprotected control did |
+| Installed app under headless sway | Started (XWayland), build 4 shown; the viewer check reported ready under sway; closing it left no viewer or web process |
+
+Not covered: Omarchy, a real Ubuntu desktop, the OpenURI portal on a desktop, HiDPI, and the pacman dependency line.
