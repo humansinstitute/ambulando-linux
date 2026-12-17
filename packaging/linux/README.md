@@ -75,4 +75,17 @@ Results for build 2 (M1B, 2026-12-17), in a disposable Ubuntu 24.04.5 arm64 cont
 | Launch under Xvfb, session bus without a Secret Service provider | Import screen shows "The desktop keyring is not available" with the D-Bus error; nothing stored |
 | Data directory modes after launch | `ambulando/` and `ambulando/identity/` are 0700 |
 
+Build 2 graphical check (2026-12-17) in an isolated Ubuntu 24.04.5 arm64 VM with a sway (Wayland) session, the app running through XWayland. This is not Omarchy, and not Ubuntu's default GNOME session:
+
+| Check | Result |
+| --- | --- |
+| `git clone` of public `main` and `./install.sh` (tests included) | Passed in 65 s: core 28, integration 25 (3 live keyring tests skipped), desktop 11; build 1 kept for rollback |
+| Import a throwaway key with real keyboard events (F6 to the form, Tab between fields) into a throwaway gnome-keyring | Imported; two keyring items created; the key was not found anywhere in the data directory; data and identity directories 0700 |
+| Sign in to a live NStack (descriptor check and signed workspace discovery only; no messages) | "You're connected … but your account isn't in any workspace yet", with the account ID |
+| Restart | Opened unlocked, without the PIN |
+| Ctrl+Shift+L, then restart | Session key removed from the keyring; the next start asked for the PIN, which unlocked it |
+| Cleanup | Keyring items, identity data and the throwaway keyring removed; VM stopped |
+
+Not covered: reading or sending chat on a live server (no test channel was designated), the keyring unlock prompt of a login session, and GPU rendering (the VM has no 3D device; Skia used its software fallback).
+
 Arch's `jdk21-openjdk` (jmods, `jlink`) and the pacman dependency command have not been exercised: Docker Hub was unreachable from the development machine, so no Arch container ran. They are the first things to check on an Omarchy target.

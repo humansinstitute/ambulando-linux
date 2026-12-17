@@ -29,11 +29,11 @@ This register lists what the Mac app does and where each capability stands on Li
 
 ## Identity, connection and sync (M1B)
 
-Status as of build 2. "Done (local tests)" means tested against an in-process NStack fixture on macOS and in an Ubuntu 24.04 container; nothing here has run against a live NStack server or on a real Omarchy or Ubuntu desktop yet.
+Status as of build 2. "Done (local tests)" means tested against an in-process NStack fixture on macOS and in an Ubuntu 24.04 container. In an Ubuntu sway VM, import, restart, Lock and sign-in to a live NStack (an account with no workspace) were also checked; chat has not run against a live server, and nothing has run on Omarchy.
 
 | Mac capability | Linux surface | Milestone | Status |
 | --- | --- | --- | --- |
-| Identity import (nsec) into a PIN-sealed vault | Import screen: nsec, PIN and confirmation. Android `core`'s vault; the vault secret is an item in the freedesktop Secret Service | M1B | Done (local tests); real gnome-keyring checked in the container |
+| Identity import (nsec) into a PIN-sealed vault | Import screen: nsec, PIN and confirmation. Android `core`'s vault; the vault secret is an item in the freedesktop Secret Service | M1B | Done (local tests); real gnome-keyring checked in a container and an Ubuntu sway VM |
 | Stays unlocked across restarts until Lock; ⇧⌘L Lock | Trusted session key held in the Secret Service; Ctrl+Shift+L and Settings › Account › Lock. The next start asks for the PIN | M1B | Done (local tests) |
 | Fails closed without protected storage | No Secret Service: import refused with install advice, nothing written; a stored vault secret that disappears leaves the identity unavailable rather than replaced | M1B | Done (local tests and container) |
 | Create a new identity; import an encrypted key (ncryptsec) | None | Later | Not started |

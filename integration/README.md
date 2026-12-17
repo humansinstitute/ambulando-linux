@@ -8,7 +8,7 @@ Adapters between Ambulando and the Linux desktop. Each has a fake for the automa
 | `PlatformProbe` | Distribution, session type, desktop and XWayland detection | Ubuntu 24.04 container and sway VM (M1A). Not on Omarchy |
 | `ColorSchemePortal` | Light or dark preference from the XDG desktop portal | Not yet: no portal was reachable in the M1A sessions |
 | `FilePreferencesStore` | Atomic preferences file with damaged-file recovery | Ubuntu 24.04 sway VM (M1A restart restore) |
-| `secrets.SecretService`, `KeyringIdentity` | The identity vault secret and trusted session key as freedesktop Secret Service items, through libsecret's `secret-tool` | Ubuntu 24.04.5 arm64 container with gnome-keyring 46, 2026-12-17 (below). Not on Omarchy |
+| `secrets.SecretService`, `KeyringIdentity` | The identity vault secret and trusted session key as freedesktop Secret Service items, through libsecret's `secret-tool` | Ubuntu 24.04.5 arm64 container with gnome-keyring 46, and the installed app in an Ubuntu 24.04.5 sway VM, 2026-12-17 (below). Not on Omarchy |
 
 ## Secret Service
 
@@ -29,7 +29,7 @@ Runtime packages: Omarchy or Arch `libsecret gnome-keyring`; Ubuntu `libsecret-t
 - The same test with no session bus: probe reports unavailable, import is refused and no vault or marker file is written.
 - The installed app on a session bus with no Secret Service provider: the import screen shows "The desktop keyring is not available" with the D-Bus error.
 
-A container is not a desktop session: these checks do not cover a keyring unlocked by a login manager, the keyring's unlock prompt, or Omarchy. See `docs/build-and-test.md` for how to run the live test.
+In an Ubuntu 24.04.5 sway VM, the installed build 2 imported a throwaway key into a throwaway gnome-keyring (two items), stayed unlocked across a restart, and after Lock needed the PIN on the next start (session item removed). A sway session started without a login manager is still not a full desktop session: none of these checks covers a keyring unlocked by a login manager, the keyring's unlock prompt, or Omarchy. See `docs/build-and-test.md` for how to run the live test.
 
 #### Known limitation
 
