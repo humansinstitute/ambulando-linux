@@ -27,3 +27,6 @@ local.properties
 # Disposable test and packaging output
 test-results/
 packaging/out/
+
+# Local agent settings (per-checkout, never commit)
+.claude/settings.local.json
