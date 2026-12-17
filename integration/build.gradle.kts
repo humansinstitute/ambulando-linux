@@ -10,3 +10,8 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.junit)
 }
+
+tasks.test {
+    // SecretServiceLiveTest runs only when this is set; changing it must re-run the tests.
+    inputs.property("secretServiceTest", providers.environmentVariable("AMBULANDO_SECRET_SERVICE_TEST").orElse(""))
+}

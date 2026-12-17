@@ -72,6 +72,12 @@ sealed interface ShellCommand {
 
     /** Moves keyboard focus between strip, sidebar and content. Handled by the UI, not the reducer. */
     data class CycleFocus(val forward: Boolean) : ShellCommand
+
+    /** Lock the identity (Mac ⇧⌘L). Performed by the account session; the shell state is unchanged. */
+    data object Lock : ShellCommand
+
+    /** Refresh Data (Mac ⌘R) for the workspace in front. Performed by the account session. */
+    data object RefreshData : ShellCommand
 }
 
 object ShellReducer {
@@ -98,7 +104,7 @@ object ShellReducer {
             widthClass = command.widthClass,
             compactSidebarOpen = state.compactSidebarOpen && command.widthClass == WidthClass.Compact,
         )
-        is ShellCommand.CycleFocus -> state
+        is ShellCommand.CycleFocus, ShellCommand.Lock, ShellCommand.RefreshData -> state
     }
 
     private fun open(state: ShellState, route: Route): ShellState {

@@ -48,6 +48,7 @@ import studio.otherstuff.ambulando.linux.core.ShellState
 import studio.otherstuff.ambulando.linux.core.SidebarMode
 import studio.otherstuff.ambulando.linux.core.TextScale
 import studio.otherstuff.ambulando.linux.core.WidthClass
+import studio.otherstuff.ambulando.linux.core.session.IdentityView
 
 /**
  * The application shell: navigation strip, sidebar and content. It renders
@@ -160,19 +161,7 @@ private fun Sidebar(state: ShellState, controller: AppController, focus: FocusRe
     ) {
         NavItem("Home", state.route == Route.Home, { controller.dispatch(ShellCommand.Home) }, fill = true, focusRequester = focus.sidebar, modifier = Modifier.testTag("sidebar-home"))
         Spacer(Modifier.height(14.dp))
-        SectionLabel("Workspace", Modifier.padding(horizontal = 12.dp))
-        Text(
-            "No workspace connected",
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            color = colors.foreground,
-            fontSize = 13.sp,
-        )
-        Text(
-            "Connecting to NStack arrives in M1B.",
-            Modifier.padding(horizontal = 12.dp),
-            color = colors.mutedForeground,
-            fontSize = 12.sp,
-        )
+        WorkspaceSidebar(state, controller)
         Spacer(Modifier.height(14.dp))
         NavItem("Apps", state.route == Route.Section(AppSection.Apps), { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Apps))) }, fill = true, modifier = Modifier.testTag("sidebar-apps"))
         NavItem("Settings", state.route == Route.Settings, { controller.dispatch(ShellCommand.Open(Route.Settings)) }, description = "Settings (Ctrl+,)", fill = true, modifier = Modifier.testTag("sidebar-settings"))
@@ -188,17 +177,78 @@ private fun Sidebar(state: ShellState, controller: AppController, focus: FocusRe
 }
 
 @Composable
+private fun WorkspaceSidebar(state: ShellState, controller: AppController) {
+    val colors = LocalAmbColors.current
+    val session by controller.sessionState.collectAsState()
+    SectionLabel("Workspace", Modifier.padding(horizontal = 12.dp))
+    val active = session.activeWorkspace
+    when {
+        controller.session == null -> Text("Not available in this build", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = colors.mutedForeground, fontSize = 13.sp)
+        !session.unlocked && session.identity !is IdentityView.Locked ->
+            Text("Sign in to connect", Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("sidebar-signed-out"), color = colors.mutedForeground, fontSize = 13.sp)
+        active == null -> Text("No workspace open", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = colors.mutedForeground, fontSize = 13.sp)
+        else -> Text(active.label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("sidebar-workspace"), color = colors.foreground, fontSize = 13.sp)
+    }
+    if (active != null) {
+        session.navigation.groups.forEach { group ->
+            Text(
+                group.name,
+                Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp),
+                color = colors.mutedForeground, fontSize = 11.sp,
+            )
+            group.channels.forEach { channel ->
+                val selected = state.route == Route.Section(AppSection.Chat) && session.chat?.channelId == channel.id
+                NavItem(
+                    label = (if (group.directMessages) "" else "# ") + channel.label + if (channel.unread) "  •" else "",
+                    selected = selected,
+                    onClick = { controller.openChannel(channel.id) },
+                    description = "Channel ${channel.label}" + if (channel.unread) ", unread" else "",
+                    fill = true,
+                    modifier = Modifier.testTag("channel-${channel.id}"),
+                )
+            }
+        }
+        if (!session.navigation.loaded) Text("Loading channels…", Modifier.padding(horizontal = 12.dp), color = colors.mutedForeground, fontSize = 12.sp)
+    }
+    if (session.unlocked) {
+        Spacer(Modifier.height(6.dp))
+        NavItem(
+            "Add a workspace…", state.route == Route.AddWorkspace, { controller.dispatch(ShellCommand.Open(Route.AddWorkspace)) },
+            fill = true, modifier = Modifier.testTag("sidebar-add-workspace"),
+        )
+    }
+}
+
+@Composable
 private fun Content(state: ShellState, controller: AppController, focus: FocusRegions, modifier: Modifier) {
+    val session by controller.sessionState.collectAsState()
+    val account = controller.session
+    // Chat owns its own scrolling (message list and composer), so it is not inside the scrolling column.
+    if (account != null && session.unlocked && state.route == Route.Section(AppSection.Chat)) {
+        Box(modifier.testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
+            ChatScreen(session, account, focus)
+        }
+        return
+    }
     Box(modifier.testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 24.dp),
         ) {
             Column(Modifier.widthIn(max = AmbMetrics.contentMaxWidth).fillMaxWidth()) {
-                when (val route = state.route) {
-                    Route.Home -> HomeScreen(controller, focus)
-                    is Route.Section -> SectionScreen(route.section, focus)
-                    Route.Settings -> SettingsScreen(state, controller, focus)
-                    Route.Diagnostics -> DiagnosticsScreen(controller, focus)
+                val identity = session.identity
+                val gated = account != null && state.route !in setOf(Route.Settings, Route.Diagnostics)
+                when {
+                    gated && identity == IdentityView.None -> ImportIdentityScreen(session, account!!, focus)
+                    gated && identity is IdentityView.Locked -> UnlockScreen(session, account!!, focus)
+                    gated && identity is IdentityView.Unavailable -> IdentityUnavailableScreen(identity, session, account!!, focus)
+                    gated && session.activeWorkspaceId == null && identity is IdentityView.Unlocked -> AddWorkspaceScreen(session, account!!, focus)
+                    else -> when (val route = state.route) {
+                        Route.Home -> HomeScreen(controller, focus)
+                        is Route.Section -> SectionScreen(route.section, focus)
+                        Route.Settings -> SettingsScreen(state, controller, focus)
+                        Route.Diagnostics -> DiagnosticsScreen(controller, focus)
+                        Route.AddWorkspace -> if (account != null) AddWorkspaceScreen(session, account, focus) else HomeScreen(controller, focus)
+                    }
                 }
             }
         }

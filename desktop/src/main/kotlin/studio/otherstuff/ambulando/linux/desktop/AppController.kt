@@ -17,11 +17,19 @@ import studio.otherstuff.ambulando.linux.core.ShellReducer
 import studio.otherstuff.ambulando.linux.core.ShellState
 import studio.otherstuff.ambulando.linux.core.ThemePreference
 import studio.otherstuff.ambulando.linux.core.UiPreferences
+import studio.otherstuff.ambulando.linux.core.session.IdentityView
+import studio.otherstuff.ambulando.linux.core.session.LinuxSession
+import studio.otherstuff.ambulando.linux.core.session.SessionState
 import studio.otherstuff.ambulando.linux.integration.ColorSchemeReading
 import studio.otherstuff.ambulando.linux.integration.SystemColorScheme
 
 /** Inputs Diagnostics needs that change while the app runs. */
-data class DiagnosticsInputs(val preferences: UiPreferences, val preferencesProblem: String?, val colorScheme: ColorSchemeReading?)
+data class DiagnosticsInputs(
+    val preferences: UiPreferences,
+    val preferencesProblem: String?,
+    val colorScheme: ColorSchemeReading?,
+    val session: SessionState?,
+)
 
 /**
  * Holds the shell state. The UI only observes [state]; commands change it
@@ -36,7 +44,12 @@ class AppController(
     val build: BuildInfo,
     private val readColorScheme: suspend () -> ColorSchemeReading,
     private val gatherDiagnostics: suspend (DiagnosticsInputs) -> DiagnosticsReport,
+    /** The account session: identity, workspaces and chat. Null only in shell-only tests. */
+    val session: LinuxSession? = null,
 ) {
+    /** Account and chat state; a fixed empty state when there is no session. */
+    val sessionState: StateFlow<SessionState> = session?.state ?: MutableStateFlow(SessionState(identity = IdentityView.None)).asStateFlow()
+
     private val _state = MutableStateFlow(ShellState.restore(initial.preferences))
     val state: StateFlow<ShellState> = _state.asStateFlow()
 
@@ -62,9 +75,23 @@ class AppController(
         if (_state.value.route == Route.Diagnostics) refreshDiagnostics()
     }
 
+    /**
+     * Opens a channel of the workspace in front in the Chat section. Navigation
+     * is local: the conversation shows cached messages while sync runs.
+     */
+    fun openChannel(channelId: String) {
+        session?.openChannel(channelId)
+        dispatch(ShellCommand.Open(Route.Section(studio.otherstuff.ambulando.linux.core.AppSection.Chat)))
+    }
+
     /** Applies [command]. Focus movement is the UI's job and is ignored here. */
     fun dispatch(command: ShellCommand) {
-        if (command is ShellCommand.CycleFocus) return
+        when (command) {
+            is ShellCommand.CycleFocus -> return
+            ShellCommand.Lock -> { session?.takeIf { it.state.value.unlocked }?.lock(); return }
+            ShellCommand.RefreshData -> { session?.refresh(); return }
+            else -> Unit
+        }
         val before = _state.value
         val after = ShellReducer.reduce(before, command)
         if (after == before) return
@@ -74,7 +101,7 @@ class AppController(
     }
 
     fun refreshDiagnostics() {
-        val inputs = DiagnosticsInputs(_state.value.preferences, _preferencesProblem.value, _systemColorScheme.value)
+        val inputs = DiagnosticsInputs(_state.value.preferences, _preferencesProblem.value, _systemColorScheme.value, session?.state?.value)
         scope.launch(io) { _diagnostics.value = gatherDiagnostics(inputs) }
     }
 

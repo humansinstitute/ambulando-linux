@@ -115,8 +115,9 @@ class ShellUiTest {
         onNodeWithTag("screen-title").assertTextEquals("Ambulando for Linux")
         onNodeWithTag("strip-home").assertIsSelected()
         onNodeWithTag("sidebar-build").assertTextEquals("Build 42")
-        // Shown in both the sidebar and the Home panel.
-        onAllNodesWithText("No workspace connected").assertCountEquals(2)
+        // Without an account session (shell-only), Home and the sidebar say so plainly.
+        onAllNodesWithText("No workspace open").assertCountEquals(1)
+        onAllNodesWithText("Not available in this build").assertCountEquals(1)
     }
 
     @Test

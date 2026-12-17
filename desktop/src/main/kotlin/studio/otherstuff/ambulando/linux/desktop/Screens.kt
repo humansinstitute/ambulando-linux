@@ -48,13 +48,47 @@ private fun Body(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun HomeScreen(controller: AppController, focus: FocusRegions) {
     val colors = LocalAmbColors.current
+    val session by controller.sessionState.collectAsState()
     Column(verticalArrangement = gap) {
-        ScreenTitle("Ambulando for Linux", focus.content, Modifier.testTag("screen-title"))
+        ScreenTitle(session.activeWorkspace?.label ?: "Ambulando for Linux", focus.content, Modifier.testTag("screen-title"))
         Muted("Version ${controller.build.label}")
-        Panel(background = colors.infoBackground) {
-            Text("No workspace connected", color = colors.info, fontSize = 15.sp)
-            Spacer(Modifier.height(6.dp))
-            Body("This build is the application shell: navigation, theme, keyboard use and diagnostics. Connecting to your NStack workspace and secure chat arrive in M1B. No account data is read or stored yet.")
+        controller.session?.let { account -> Notice(session, account) }
+        val resume = session.resume
+        if (resume != null && controller.session != null) {
+            Panel(background = colors.infoBackground) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (resume.threadId != null) "Resume your thread in #${resume.channelLabel}" else "Resume #${resume.channelLabel}",
+                        Modifier.weight(1f), color = colors.info, fontSize = 15.sp,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            controller.session.resume()
+                            controller.dispatch(ShellCommand.Open(studio.otherstuff.ambulando.linux.core.Route.Section(AppSection.Chat)))
+                        },
+                        modifier = Modifier.testTag("resume-conversation"),
+                    ) { Text("Resume") }
+                    OutlinedButton(onClick = { controller.session.dismissResume() }) { Text("Not now") }
+                }
+            }
+        }
+        val active = session.activeWorkspace
+        Panel(background = if (active == null) colors.infoBackground else null) {
+            if (active == null) {
+                Text("No workspace open", color = colors.info, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Body("Add a workspace from the sidebar, or open one you have added. Chat is available; the other sections arrive in later builds.")
+            } else {
+                KeyValueRow("Workspace", active.label)
+                KeyValueRow("Server", active.server)
+                KeyValueRow("Sync", when {
+                    session.sync.problem != null -> "problem: ${session.sync.problem}"
+                    session.sync.active -> "updating"
+                    else -> "up to date"
+                })
+                Spacer(Modifier.height(4.dp))
+                Muted("Choose a channel in the sidebar to open Chat. Ctrl+Shift+L locks Ambulando; Ctrl+R refreshes.")
+            }
         }
         SectionLabel("Keyboard")
         Panel {
@@ -138,6 +172,25 @@ fun SettingsScreen(state: ShellState, controller: AppController, focus: FocusReg
         Panel {
             Keymap.shortcuts.forEach { shortcut ->
                 KeyValueRow(shortcut.chords.joinToString(" or ") { it.label }, shortcut.description)
+            }
+        }
+
+        val account by controller.sessionState.collectAsState()
+        val npub = (account.identity as? studio.otherstuff.ambulando.linux.core.session.IdentityView.Unlocked)?.npub
+            ?: (account.identity as? studio.otherstuff.ambulando.linux.core.session.IdentityView.Locked)?.npub
+        if (controller.session != null && npub != null) {
+            SectionLabel("Account")
+            Panel {
+                KeyValueRow("Account ID", studio.otherstuff.ambulando.linux.core.session.LinuxSession.shortNpub(npub))
+                KeyValueRow("Key storage", "PIN-sealed vault; unlocked session in the desktop keyring")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { copyText(npub) }, Modifier.testTag("settings-copy-account")) { Text("Copy account ID") }
+                    OutlinedButton(
+                        onClick = { controller.dispatch(ShellCommand.Lock) },
+                        enabled = account.unlocked,
+                        modifier = Modifier.testTag("settings-lock"),
+                    ) { Text("Lock (Ctrl+Shift+L)") }
+                }
             }
         }
 

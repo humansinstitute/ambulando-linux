@@ -31,6 +31,8 @@ object Keymap {
         Shortcut(listOf(KeyChord("S", ctrl = true, shift = true)), "Show or hide sidebar") { ShellCommand.ToggleSidebar },
         Shortcut(listOf(KeyChord(",", ctrl = true)), "Settings") { ShellCommand.Open(Route.Settings) },
         Shortcut(listOf(KeyChord("D", ctrl = true, shift = true)), "Diagnostics") { ShellCommand.Open(Route.Diagnostics) },
+        Shortcut(listOf(KeyChord("R", ctrl = true)), "Refresh data") { ShellCommand.RefreshData },
+        Shortcut(listOf(KeyChord("L", ctrl = true, shift = true)), "Lock") { ShellCommand.Lock },
         Shortcut(listOf(KeyChord("=", ctrl = true), KeyChord("+", ctrl = true)), "Increase text size") { ShellCommand.TextLarger },
         Shortcut(listOf(KeyChord("-", ctrl = true)), "Decrease text size") { ShellCommand.TextSmaller },
         Shortcut(listOf(KeyChord("0", ctrl = true)), "Actual text size") { ShellCommand.TextReset },

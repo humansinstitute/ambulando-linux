@@ -21,6 +21,8 @@ class KeymapTest {
         assertEquals(ShellCommand.CycleFocus(true), Keymap.commandFor(KeyChord("F6")))
         assertEquals(ShellCommand.CycleFocus(false), Keymap.commandFor(KeyChord("F6", shift = true)))
         assertEquals(ShellCommand.CloseOverlays, Keymap.commandFor(KeyChord("Escape")))
+        assertEquals(ShellCommand.RefreshData, Keymap.commandFor(KeyChord("r", ctrl = true)))
+        assertEquals(ShellCommand.Lock, Keymap.commandFor(KeyChord("L", ctrl = true, shift = true)))
     }
 
     @Test

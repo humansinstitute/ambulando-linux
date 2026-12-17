@@ -4,19 +4,21 @@
 
 - JDK 21 with `jlink` and the `jmods` directory. On Omarchy or Arch: `jdk21-openjdk`. On Ubuntu: `openjdk-21-jdk`, whose headless part contains the jmods. `jpackage` is not needed; Ubuntu's OpenJDK 21 does not ship it.
 - Git.
-- Network access on the first build, so that Gradle can download the wrapper distribution and the dependencies.
+- Network access on the first build, so that Gradle can download the wrapper distribution and the dependencies, and the build can fetch the pinned Android `core` commit from GitHub (or set `AMBULANDO_ANDROID_REPO` to a local Android checkout that contains it).
+- At run time, a freedesktop Secret Service and its client: `libsecret` and `gnome-keyring` on Omarchy or Arch, `libsecret-tools` and `gnome-keyring` on Ubuntu. The tests do not need one.
 
-Gradle uses `JAVA_HOME` (or the `java` on `PATH`) to find JDK 21; the build does not download a JDK.
+Gradle uses `JAVA_HOME` (or the `java` on `PATH`) to find JDK 21; the build does not download a JDK. On a Mac development machine without a system JDK, the JetBrains Runtime in Android Studio works: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
 
 ## Modules
 
 | Module | What it holds | Tests |
 | --- | --- | --- |
-| `:core` | UI-free shell state, routes, keymap, preferences codec, diagnostics model and build identity | Plain JVM unit tests |
-| `:integration` | XDG paths, platform and session probe, XDG portal colour scheme, preferences file | Unit tests with fakes; no D-Bus or display |
+| `:android-core` | Android's `core`, read-only from a pinned snapshot (`docs/android-core-reuse.md`) | Its own suite, only with `-Pambulando.androidCoreTests=true` |
+| `:core` | UI-free shell state, routes, keymap, preferences codec, diagnostics model, build identity, and `LinuxSession` (identity, sign-in, workspaces, chat) | Plain JVM tests; session tests run against Android's in-process NStack fixture with a throwaway key |
+| `:integration` | XDG paths, platform and session probe, XDG portal colour scheme, preferences file, Secret Service adapter | Unit tests with fakes; `SecretServiceLiveTest` runs only when asked (below) |
 | `:desktop` | Compose Desktop window, theme, navigation strip, sidebar and screens | Offscreen Compose UI tests; no display |
 
-`:desktop` depends on `:core` and `:integration`; `:core` depends on neither. The version comes from `gradle.properties` (`ambulando.version`, `ambulando.build`). The build writes it, with the Git commit, into `ambulando-build.properties` on the classpath.
+`:desktop` depends on `:core` and `:integration`; `:integration` depends on `:core`; `:core` depends on `:android-core`. The version comes from `gradle.properties` (`ambulando.version`, `ambulando.build`). The build writes it, with the Git commit, into `ambulando-build.properties` on the classpath.
 
 ## Commands
 
@@ -25,7 +27,18 @@ Gradle uses `JAVA_HOME` (or the `java` on `PATH`) to find JDK 21; the build does
 ./gradlew :desktop:run                   # start the app from the checkout
 ./gradlew :desktop:linuxAppImage        # app image (jars, jlink runtime, launcher) in desktop/build/linux-app/ambulando
 packaging/linux/tests/install-smoke.sh   # install.sh and update.sh checks in a temporary prefix
-bash -n install.sh update.sh packaging/linux/*.sh packaging/linux/tests/*.sh
+bash -n install.sh update.sh packaging/linux/*.sh packaging/linux/tests/*.sh scripts/*.sh
+./gradlew -Pambulando.androidCoreTests=true :android-core:test   # Android core's own suite at the pin (several minutes)
+```
+
+`SecretServiceLiveTest` writes to a real keyring, so it is skipped unless `AMBULANDO_SECRET_SERVICE_TEST` is set. Run it only in a disposable session, never in your own desktop session:
+
+```sh
+# A real, throwaway gnome-keyring in a private D-Bus session:
+dbus-run-session -- sh -c 'printf %s throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null;
+  AMBULANDO_SECRET_SERVICE_TEST=available ./gradlew --no-daemon :integration:test --tests "*SecretServiceLiveTest*"'
+# No Secret Service at all: every path must fail closed.
+env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY AMBULANDO_SECRET_SERVICE_TEST=absent ./gradlew --no-daemon :integration:test --tests "*SecretServiceLiveTest*"
 ```
 
 `install.sh` runs `test` and `:desktop:linuxAppImage` before it installs. `linuxAppImage` fails with a clear message if the JDK has no `jmods`; the JetBrains Runtime bundled with Android Studio is an example. Use `:desktop:run` on such machines. See `packaging/linux/README.md`.
@@ -33,17 +46,27 @@ bash -n install.sh update.sh packaging/linux/*.sh packaging/linux/tests/*.sh
 ## What the automated tests cover
 
 - **core:** section order and visibility, numbered shortcuts, bounded back history, compact and wide sidebar behaviour, text size limits, route restore, keymap, preferences round trip with unknown fields, diagnostics redaction and build info parsing.
-- **integration:** XDG fallbacks, Omarchy/Arch/Ubuntu/non-Linux detection, Wayland and XWayland reporting, portal reply parsing and a missing portal, and atomic preference writes with damaged-file recovery.
-- **desktop:** Home state and build number, keyboard and pointer navigation, Back, compact overlay and Escape, remembered sidebar toggle, F6 focus movement, theme, text size and section settings, Diagnostics content, and restoring the saved section.
+- **core session** (against the NStack fixture): import and sign-in, workspace discovery and channels; send through the outbox with live receipt; a rejected send kept until removed; a send made offline delivered by Refresh; threads and replies; restart restoring the session, workspace, draft and a resume offer; Lock revoking the session so the next start needs the PIN; import refused without a keyring; mismatched PINs.
+- **integration:** XDG fallbacks, Omarchy/Arch/Ubuntu/non-Linux detection, Wayland and XWayland reporting, portal reply parsing and a missing portal, and atomic preference writes with damaged-file recovery. Secret Service: secrets pass only through stdin and stdout, profiles stay apart, service errors are not treated as absent, a store the keyring did not keep fails, a missing client fails with install advice, a vanished vault secret fails closed, the identity directory is private, and an imported identity unlocks after restart until locked.
+- **desktop:** the whole account and chat flow (import, add a workspace, open a channel, send with Enter, live receipt, Lock and unlock) and the keyring-missing refusal; Home state and build number, keyboard and pointer navigation, Back, compact overlay and Escape, remembered sidebar toggle, F6 focus movement, theme, text size and section settings, Diagnostics content, and restoring the saved section.
 - **install smoke:** dry run, first install, launcher environment, desktop entry, icons, refusal of the same build without `--reinstall`, upgrade with one retained version, downgrade refusal, invalid build numbers, and `update.sh` fast-forward, dirty-tree and diverged-branch refusal.
 
 ## Where they have run
 
 For build 1, every test above passed on macOS (development) and in a disposable Ubuntu 24.04 arm64 container, through the real `install.sh`. `packaging/linux/README.md` has the details.
 
+For build 2 (M1B), on 2026-12-17:
+
+| Where | Result |
+| --- | --- |
+| macOS arm64, JetBrains Runtime 21.0.9 | `./gradlew build`: core 28, integration 25 (the 3 live keyring tests skipped), desktop 11; no failures. Android `core` at the pin: 2,016 tests, 14 skipped, no failures |
+| Ubuntu 24.04.5 arm64 container, OpenJDK 21.0.13.1 | Clean `./gradlew build` with the Android `core` snapshot fetched from GitHub: the same counts, no failures. `SecretServiceLiveTest` against a real gnome-keyring 46.1 passed, and its fail-closed case without a session bus passed. `install.sh` installed build 2; the app started under Xvfb, showed the import screen, and showed the keyring warning when no Secret Service provider was installed |
+
+`integration/README.md` records the keyring checks.
+
 ## What these tests do not establish
 
-Local tests do not show that the app works on a real Omarchy or Ubuntu desktop. Real-session checks (Hyprland tiling, XWayland, the portal colour scheme, HiDPI and the launcher in the app menu) need a machine from the authorised inventory, and their results are recorded separately.
+Local tests do not show that the app works on a real Omarchy or Ubuntu desktop, or against a live NStack server: the session and UI tests use Android's in-process NStack fixture. Real-session checks (Hyprland tiling, XWayland, the portal colour scheme, HiDPI and the launcher in the app menu) need a machine from the authorised inventory, and their results are recorded separately.
 
 ## Cleanup
 

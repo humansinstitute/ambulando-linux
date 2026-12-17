@@ -23,22 +23,33 @@ This register lists what the Mac app does and where each capability stands on Li
 | Appearance System / Light / Dark | Settings › Appearance; System reads the XDG portal colour scheme | M1A | Done (local tests); portal reading not yet checked on a target |
 | `Amb` colour tokens, light and dark | `Theme.kt` uses the same values | M1A | Done (local tests) |
 | Section icons beside titles (SF Symbols) | Text-only strip | Later | Not started. *Gap:* needs a Linux icon set. |
-| Settings › diagnostics with a Workspace state block (Mac source build 118) | Diagnostics screen (Ctrl+Shift+D): build, platform, session, XDG paths, integration states, copyable report with the home folder shown as `~` | M1A | Done (local tests); Workspace state block arrives with M1B sync |
+| Settings › diagnostics with a Workspace state block (Mac source build 118) | Diagnostics screen (Ctrl+Shift+D): build, platform, session, XDG paths, integration states, keyring, identity state and NStack connection counts, copyable report with the home folder shown as `~` | M1A, M1B | Done (local tests) |
 | Keyboard reachability and labels | Tab order, visible focus ring, F6 cycles strip/sidebar/content, labelled controls | M1A | Done (local tests) |
-| Unified Deck header, breadcrumb and greeting (Mac source build 282) | Home screen states "No workspace connected" | M2 | Shell only |
+| Unified Deck header, breadcrumb and greeting (Mac source build 282) | Home shows the open workspace, server and sync state, or "No workspace open" | M2 | Shell only |
 
 ## Identity, connection and sync (M1B)
 
-| Mac capability | Milestone | Status |
-| --- | --- | --- |
-| Identity import (nsec), PIN-sealed vault, lock/unlock (⇧⌘L) | M1B | Not started. Linux stores secrets in the freedesktop Secret Service and fails closed when it is missing. |
-| NIP-98 request signing, nStack service descriptor | M1B | Not started; planned from Android `core` at a pinned commit |
-| Workspace discovery, selection and multi-workspace storage | M1B | Not started |
-| Chat history, threads, send with durable outbox, drafts | M1B | Not started |
-| Live updates (SSE) with cursor recovery; write gate and access fencing | M1B | Not started |
-| Mentions, reactions, edit, delete, image paste and attachments | M1B and later | Not started |
-| Profiles and avatars | M1B | Not started |
-| ⌘R Refresh Data | M1B | Not started; not bound on Linux until there is data to refresh |
+Status as of build 2. "Done (local tests)" means tested against an in-process NStack fixture on macOS and in an Ubuntu 24.04 container; nothing here has run against a live NStack server or on a real Omarchy or Ubuntu desktop yet.
+
+| Mac capability | Linux surface | Milestone | Status |
+| --- | --- | --- | --- |
+| Identity import (nsec) into a PIN-sealed vault | Import screen: nsec, PIN and confirmation. Android `core`'s vault; the vault secret is an item in the freedesktop Secret Service | M1B | Done (local tests); real gnome-keyring checked in the container |
+| Stays unlocked across restarts until Lock; ⇧⌘L Lock | Trusted session key held in the Secret Service; Ctrl+Shift+L and Settings › Account › Lock. The next start asks for the PIN | M1B | Done (local tests) |
+| Fails closed without protected storage | No Secret Service: import refused with install advice, nothing written; a stored vault secret that disappears leaves the identity unavailable rather than replaced | M1B | Done (local tests and container) |
+| Create a new identity; import an encrypted key (ncryptsec) | None | Later | Not started |
+| NIP-98 request signing, nStack service descriptor | Android `core`'s signer and descriptor check; Flight Deck PG (`flightdeck.pg`) servers. Servers offering only `workspaces.core.v1` are refused, as on Android | M1B | Done (local tests) |
+| Add a workspace by server address; "no workspaces yet" with account ID to share | Add a workspace screen: address, Check again, Copy account ID | M1B | Done (local tests) |
+| Connection codes, QR and FIPS connection | None | Later | Not started |
+| Workspace discovery, selection and multi-workspace storage | Workspace list after sign-in; one isolated store, outbox and stream per server, account, namespace and workspace | M1B | Done (local tests) |
+| Scopes and channels in the sidebar | Sidebar lists the open workspace's scopes and channels | M1B | Done (local tests) |
+| Chat history, threads and replies | Chat screen: channel feed, open a thread, reply, back to the channel | M1B | Done (local tests) |
+| Send with durable outbox, drafts kept per conversation | Enter sends, Shift+Enter adds a line; drafts saved as you type. Failed sends stay visible with Retry, Edit (before signing) and Remove | M1B | Done (local tests) |
+| Live updates (SSE) with cursor recovery; write gate and access fencing | Android `core`'s live stream and write gate | M1B | Done (local tests, fixture stream) |
+| Startup restores the workspace and offers to resume the last conversation | Home shows the workspace and a Resume button; drafts and unsent messages persist | M1B | Done (local tests) |
+| ⌘R Refresh Data | Ctrl+R | M1B | Done (local tests) |
+| Mentions, reactions, edit, delete, image paste and attachments | None | M2 or later | Not started |
+| Profiles and avatars | Short account IDs | Later | Not started |
+| Unread state and notifications | None | Later | Not started |
 
 ## Browser, Autopilot and local agents (M1C)
 

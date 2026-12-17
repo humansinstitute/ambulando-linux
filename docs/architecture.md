@@ -1,12 +1,12 @@
 # Architecture reference
 
-Status: M1A. The application shell, its tests and the source installer exist. NStack connection, sync and every data screen are not implemented yet (see `docs/parity-register.md`).
+Status: M1B (build 2). The shell, a keyring-backed identity, sign-in to an NStack server, workspace, scope and channel navigation, and chat (read, send, threads, live updates, restart restoration) exist and are tested against an in-process NStack fixture. Nothing has yet been verified against a live server or on a real Omarchy or Ubuntu desktop (see `docs/parity-register.md`).
 
 ## Wingman Suite context
 
 Source: Pete's living "Wingman Suite Architecture" whiteboard (project `Wingman_Suite`, artefact `wingman-suite-arch`), read at saved version **v7** (saved 2026-09-25, parent v5), plus the Wingman21 `AGENTS.md`. Re-read the latest version before changing component responsibilities or shared contracts.
 
-Re-verified on 2026-12-17 before M1A design. The Artifact WApp catalogue still lists v7 as the latest saved version: v6 is a retired HTML page, and there is no later version or pending draft. A fresh extraction of the v7 scene (49 text elements, 8 arrows) matches this summary. The hosted pages need a signed-in session, so the hosted copy could not be compared byte for byte.
+Re-verified on 2026-12-17 before M1A design, and again before M1B: the local Artifact WApp store still ends at v7, and a request for v8 returned only the sign-in page. The Artifact WApp catalogue still lists v7 as the latest saved version: v6 is a retired HTML page, and there is no later version or pending draft. A fresh extraction of the v7 scene (49 text elements, 8 arrows) matches this summary. The hosted pages need a signed-in session, so the hosted copy could not be compared byte for byte.
 
 The board shows four layers, top to bottom:
 
@@ -25,27 +25,33 @@ A third part defines a universal browser FIPS transport (`window.fipsTransport`)
 - It follows the same local-first model as the whiteboard's UI rule: UI observes local state, one sync component owns network traffic.
 - Whether Linux needs a FIPS transport equivalent is **open** (see below).
 
-## Structure (M1A)
+## Structure (M1B)
 
 | Module | Responsibility | State |
 | --- | --- | --- |
-| `core/` | UI-free Kotlin/JVM: shell state and reducer, routes, keymap, preferences codec, diagnostics model, build identity. Later: identity, NStack client, sync, SQLite store, through Android `core` (see `docs/android-core-reuse.md`) | Shell logic implemented |
-| `integration/` | XDG paths, platform and session probe, XDG portal colour scheme, preferences file. Later: Secret Service, notifications, URL handler | First adapters implemented, tested with fakes |
-| `desktop/` | Compose Desktop window, theme, navigation strip, sidebar, Home, section, Settings and Diagnostics screens | Implemented, tested offscreen |
+| `:android-core` | Android's `core` at a pinned commit, included read-only from an ignored snapshot (see `docs/android-core-reuse.md`): identity vault, NIP-98, NStack client, sync engine, SQLite store, outbox, codecs | Pinned; its own 2,016 tests pass at the pin |
+| `core/` | UI-free Kotlin/JVM: shell state and reducer, routes, keymap, preferences codec, diagnostics model, build identity. `LinuxSession` composes Android `core` into one observable `SessionState` for the desktop | Implemented, tested with Android's in-process NStack fixture |
+| `integration/` | XDG paths, platform and session probe, XDG portal colour scheme, preferences file, and the freedesktop Secret Service adapter (`secret-tool`) behind Android's `VaultSecretStore` and `SessionKeyStore` | Implemented; tested with fakes, and against a real gnome-keyring in a container |
+| `desktop/` | Compose Desktop window, theme, navigation strip, workspace sidebar, Home, identity and workspace screens, Chat, Settings and Diagnostics | Implemented, tested offscreen |
 | `packaging/linux/` | `install.sh` and `update.sh` that build on the target, launcher, desktop entry, icons | Implemented, smoke-tested in isolation |
 
-Dependency direction: `desktop` -> `core` and `integration`; `integration` -> `core`; `core` depends on neither.
+Dependency direction: `desktop` -> `core` and `integration`; `integration` -> `core`; `core` -> `:android-core`.
 
-State flows one way. `AppController` holds a `StateFlow<ShellState>`; composables observe it and send `ShellCommand`s; `ShellReducer` (pure, in `core`) produces the next state. Preference saves, the portal read and diagnostics gathering run on the IO dispatcher. The UI renders local state only and never waits for them. M1B adds the sync engine on the same principle: one component owns network traffic, and screens observe the local SQLite store.
+State flows one way. `AppController` holds a `StateFlow<ShellState>` for the shell and exposes `LinuxSession.state` for account, workspace and chat state. Composables observe both and send commands; neither waits on the network.
+
+- **Local first:** screens read Android `core`'s SQLite store through `liveQuery`. Opening a channel shows what is stored at once and starts a targeted catch-up for that channel only. One `SyncEngine` with bounded concurrency owns all network traffic; each workspace has its own store, outbox, cursor and live stream, scoped by server, account, namespace and workspace.
+- **Writes:** a send turns the draft into an outbox item in one SQLite transaction, and the outbox signs it when it sends. A signed send that failed is never turned back into a draft (it may have reached the server); it can be retried or removed.
+- **Identity:** Android's PIN-sealed vault. The per-install vault secret and the trusted session key are Secret Service items; no secret is written to disk. Without a Secret Service, nothing is created and nothing unlocks. The app never exports the key.
+- **Startup:** the session restores the identity, reopens the enabled workspaces from local state and offers to resume the last conversation, as the Mac does.
 
 ## Reference clients
 
 - **Mac (`native-ip`)**: full functional reference.
-- **Android (`android/core`)**: plain Kotlin/JVM 21 module (311 main and 259 test Kotlin files at commit `16fb19f6`; no `android.*` imports) using kotlinx serialization and coroutines, OkHttp, BouncyCastle, secp256k1 and bundled `androidx.sqlite`. Consumed read-only as a pinned dependency, never copied (see `docs/android-core-reuse.md`).
+- **Android (`android/core`)**: plain Kotlin/JVM 21 module (no `android.*` imports; pinned at `8f36ed8d`) using kotlinx serialization and coroutines, OkHttp, BouncyCastle, secp256k1 and bundled `androidx.sqlite`. Consumed read-only as a pinned dependency, never copied (see `docs/android-core-reuse.md`).
 
 ## Open decisions
 
-1. **Android `core` pin mechanism:** a `git archive` snapshot or a pinned submodule, or later a published artefact. Read-only pinned consumption is decided; the mechanism needs the Android owner's agreement (see `docs/android-core-reuse.md`).
+1. **Android `core` pin mechanism:** M1B uses a `git archive` snapshot of a published commit, taken by `scripts/android-core-snapshot.sh`. A published artefact remains possible later and needs the Android owners' agreement (see `docs/android-core-reuse.md`).
 2. Linux FIPS/direct transport scope.
 3. **Runtime strategy:** M1A bundles a Java 21 runtime that `jlink` builds on the target (`:desktop:linuxAppImage`). Distro packages (Arch for Omarchy, then `.deb`) may choose differently.
 4. **Authorised test targets:** none is in the inventory yet. Omarchy and Ubuntu desktop verification is blocked until one is.

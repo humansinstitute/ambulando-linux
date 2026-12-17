@@ -2,7 +2,7 @@
 
 Linux desktop client for Ambulando, built with Kotlin Compose Desktop. Omarchy is the first supported target and Ubuntu the second. The Mac app (`native-ip`) is the functional reference. The Android JVM `core` module is shared logic, consumed read-only at a pinned commit. NStack is the authority for shared records, and Autopilot is the agent runtime.
 
-Status: **M1A, application shell.** The app opens with the Mac's section navigation, theme, keyboard shortcuts, adaptive sidebar, Settings and Diagnostics. It does not connect to NStack yet, so no section shows workspace data; that arrives in M1B. The build number is shown in the sidebar, in Settings › About and in Diagnostics.
+Status: **M1B, secure chat (build 2).** On top of the M1A shell, you can import your Nostr identity into a PIN-sealed vault whose secrets live in the desktop keyring (Secret Service), sign in to an NStack server, open a workspace, browse its scopes and channels, and read, send and receive chat messages and thread replies. Ambulando stays unlocked across restarts until you lock it, restores your workspace and offers to resume your last conversation. This has been tested against an in-process NStack fixture and in an Ubuntu container, not yet against a live server or on a real Omarchy or Ubuntu desktop. The build number is shown in the sidebar, in Settings › About and in Diagnostics.
 
 ## Install (Omarchy or Ubuntu)
 
@@ -23,7 +23,8 @@ See `packaging/linux/README.md` for what is installed, rollback and the runtime 
 ## Documents
 
 - `AGENTS.md`: root agent contract (nested `AGENTS.md` in `core/`, `desktop/`, `integration/`, `packaging/`)
-- `docs/architecture.md`: architecture reference, M1A structure and open decisions
+- `docs/architecture.md`: architecture reference, M1B structure and open decisions
 - `docs/parity-register.md`: Mac features and their Linux status by milestone
-- `docs/android-core-reuse.md`: how Android `core` is consumed, with probe evidence
+- `docs/android-core-reuse.md`: how Android `core` is consumed at a pinned commit, with test evidence
+- `integration/README.md`: the desktop integration adapters and how they were verified
 - `docs/build-and-test.md`: build commands, test coverage and its limits

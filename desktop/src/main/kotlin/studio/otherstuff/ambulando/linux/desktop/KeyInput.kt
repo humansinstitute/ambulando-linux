@@ -20,6 +20,8 @@ private val keyNames: Map<Key, String> = buildMap {
     put(Key.H, "H")
     put(Key.S, "S")
     put(Key.D, "D")
+    put(Key.L, "L")
+    put(Key.R, "R")
     put(Key.LeftBracket, "[")
     put(Key.Comma, ",")
     put(Key.Equals, "=")

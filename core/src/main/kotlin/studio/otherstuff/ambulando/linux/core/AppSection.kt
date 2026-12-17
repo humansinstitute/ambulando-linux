@@ -42,14 +42,17 @@ data class SectionVisibility(val chat: Boolean = true, val agents: Boolean = fal
 }
 
 /**
- * Where each section stands on Linux. M1A ships the shell only, so every section
+ * Where each section stands on Linux. Chat works from M1B; every other section
  * says plainly that its data is not available yet and which milestone brings it.
  */
 object SectionCatalog {
     const val NOT_YET_AVAILABLE = "Not available on Linux yet"
 
+    /** Sections with a working Linux screen. */
+    fun isAvailable(section: AppSection): Boolean = section == AppSection.Chat
+
     fun milestone(section: AppSection): String = when (section) {
-        AppSection.Chat -> "M1B: secure NStack chat"
+        AppSection.Chat -> "M1B: secure NStack chat (available)"
         AppSection.Agents, AppSection.Apps -> "M1C: browser, Autopilot and local agents"
         else -> "M2 and later: Mac workflow parity"
     }

@@ -1,0 +1,116 @@
+package studio.otherstuff.ambulando.linux.core.session
+
+/**
+ * Everything the UI shows about the account, its workspaces and chat. It is
+ * read from local state only (the vault file, the catalog and workspace
+ * partitions); network work updates those stores and this state follows.
+ */
+data class SessionState(
+    val identity: IdentityView = IdentityView.Loading,
+    /** A command that needs a moment (vault, keyring, connect) is running; controls that start another are disabled. */
+    val working: Boolean = false,
+    /** A short, user-facing outcome or problem. Never contains keys or message bodies. */
+    val notice: String? = null,
+    val keyring: KeyringView = KeyringView.Unknown,
+    val connect: ConnectView = ConnectView.Idle,
+    val connections: List<ConnectionView> = emptyList(),
+    val workspaces: List<WorkspaceView> = emptyList(),
+    val activeWorkspaceId: String? = null,
+    val navigation: NavigationView = NavigationView(),
+    /** The open channel (and thread, when one is open) of the workspace in front. */
+    val chat: ChatTargetView? = null,
+    val conversation: ConversationView = ConversationView(),
+    /** The composer text of [chat], kept as a durable draft. */
+    val draft: String = "",
+    /** A conversation left open in an earlier run, offered instead of reopened automatically (Mac startup behaviour). */
+    val resume: ResumeOffer? = null,
+    val sync: SyncView = SyncView(),
+) {
+    val unlocked: Boolean get() = identity is IdentityView.Unlocked
+    val activeWorkspace: WorkspaceView? get() = workspaces.firstOrNull { it.id == activeWorkspaceId }
+}
+
+sealed interface IdentityView {
+    data object Loading : IdentityView
+    /** No identity on this computer yet. */
+    data object None : IdentityView
+    /** An identity is here but cannot be read now (keyring locked, file unreadable). It is never replaced. */
+    data class Unavailable(val reason: String) : IdentityView
+    data class Locked(val npub: String) : IdentityView
+    data class Unlocked(val npub: String) : IdentityView
+}
+
+sealed interface KeyringView {
+    data object Unknown : KeyringView
+    data object Available : KeyringView
+    data class Unavailable(val reason: String) : KeyringView
+}
+
+sealed interface ConnectView {
+    data object Idle : ConnectView
+    data class Checking(val origin: String) : ConnectView
+    /** Connected, and the account can choose from [ConnectionView.workspaces]. */
+    data class Connected(val connectionId: String, val server: String) : ConnectView
+    /** Connected, but this account is not a member of any workspace there yet. */
+    data class NoWorkspaces(val connectionId: String, val server: String, val accountNpub: String) : ConnectView
+    data class Failed(val origin: String, val message: String) : ConnectView
+}
+
+data class ConnectionView(val id: String, val origin: String, val server: String)
+
+data class WorkspaceView(
+    /** The boundary ID: server origin, account, application and workspace together. */
+    val id: String,
+    val connectionId: String,
+    val workspaceId: String,
+    val label: String,
+    val server: String,
+    val enabled: Boolean,
+    val accessRemoved: Boolean,
+)
+
+data class NavigationView(val loaded: Boolean = false, val groups: List<ScopeView> = emptyList()) {
+    fun channel(id: String): ChannelView? = groups.asSequence().flatMap { it.channels }.firstOrNull { it.id == id }
+}
+
+data class ScopeView(val id: String, val name: String, val directMessages: Boolean, val channels: List<ChannelView>)
+
+data class ChannelView(val id: String, val scopeId: String, val label: String, val unread: Boolean)
+
+data class ChatTargetView(
+    val workspaceId: String,
+    val channelId: String,
+    val channelLabel: String,
+    val threadId: String? = null,
+    val threadTitle: String? = null,
+)
+
+data class ConversationView(
+    /** True once the local store has answered for the open conversation (it may still be empty). */
+    val loaded: Boolean = false,
+    val messages: List<MessageView> = emptyList(),
+    val pending: List<PendingView> = emptyList(),
+    /** True while the server is being asked for messages of this conversation. */
+    val fetching: Boolean = false,
+    val fetchProblem: String? = null,
+)
+
+data class MessageView(
+    val id: String,
+    val sender: String,
+    val mine: Boolean,
+    val body: String,
+    val createdAt: String,
+    /** Set for a channel post that starts a thread with replies. */
+    val threadId: String?,
+    val replyCount: Int,
+)
+
+/** A message written here that the server has not acknowledged yet. */
+data class PendingView(val id: String, val body: String, val state: PendingState, val problem: String?)
+
+enum class PendingState { Locked, Queued, Sending, Retrying, Failed }
+
+data class ResumeOffer(val workspaceId: String, val channelId: String, val channelLabel: String, val threadId: String?)
+
+data class SyncView(val active: Boolean = false, val problem: String? = null)

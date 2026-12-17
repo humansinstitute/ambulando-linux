@@ -109,8 +109,8 @@ esac
 
 deps_command() {
   case "$target" in
-    omarchy|arch) printf 'sudo pacman -S --needed jdk21-openjdk git libglvnd fontconfig' ;;
-    ubuntu) printf 'sudo apt-get update && sudo apt-get install -y openjdk-21-jdk git libegl1 libgl1 fontconfig' ;;
+    omarchy|arch) printf 'sudo pacman -S --needed jdk21-openjdk git libglvnd fontconfig libsecret gnome-keyring' ;;
+    ubuntu) printf 'sudo apt-get update && sudo apt-get install -y openjdk-21-jdk git libegl1 libgl1 fontconfig libsecret-tools gnome-keyring' ;;
     *) printf '' ;;
   esac
 }
@@ -163,6 +163,11 @@ if [[ "$target" != "non-linux" ]] && command -v ldconfig >/dev/null 2>&1; then
   done
   if ((${#missing[@]})); then
     warn "missing runtime libraries: ${missing[*]}. The app will not start without them; install them with: $(deps_command)"
+  fi
+  # Identity storage uses the Secret Service through libsecret's client. Without it
+  # the app starts but refuses to store an identity (it never falls back to a file).
+  if ! command -v secret-tool >/dev/null 2>&1; then
+    warn "secret-tool (libsecret) is not installed: Ambulando cannot keep your identity until it is. Install it with: $(deps_command)"
   fi
 fi
 

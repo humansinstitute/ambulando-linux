@@ -8,8 +8,13 @@ kotlin { jvmToolchain(21) }
 dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
+    // Android `core` at the pinned commit (see settings.gradle.kts): identity, NStack transport, sync, store, chat.
+    api(project(":android-core"))
+    // The JVM natives of secp256k1 (Linux x64 and arm64 included); Android `core` declares only the API.
+    runtimeOnly(libs.secp256k1.jni.jvm)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // Build identity comes from the single version source in gradle.properties plus
