@@ -1,0 +1,84 @@
+<!-- Synthetic interactive artefact for the Ambulando Linux artefact viewer checks. No real data. SENTINEL is replaced with a loopback
+     sentinel origin inside the disposable container; every request that reaches it is logged there. -->
+<style>
+  .card{max-width:560px;margin:24px auto;padding:20px;border:1px solid #d5dbe5;border-radius:12px;font-family:system-ui}
+  button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid #3b5bdb;background:#edf2ff;cursor:pointer}
+  #count{font-size:28px;font-weight:600;margin-left:12px}
+  .bg{width:16px;height:16px;background-image:url(SENTINEL/css-bg)}
+</style>
+<div class="card">
+  <h2>Synthetic counter artefact</h2>
+  <p>Interactive inline script, rendered by the Ambulando Linux artefact host.</p>
+  <button id="inc" type="button">Add one</button><span id="count" aria-live="polite">0</span>
+  <p id="status">probing…</p>
+  <div class="bg"></div>
+  <a id="ext" href="SENTINEL/anchor" target="_blank">external link</a>
+  <form id="f" action="SENTINEL/form" method="post"><input name="x" value="1"></form>
+</div>
+<script>
+(() => {
+  const P = window.__probe = { script: true, started: Date.now() };
+  const S = 'SENTINEL';
+  const n = document.getElementById('count');
+  document.getElementById('inc').addEventListener('click', () => { n.textContent = String(Number(n.textContent) + 1); });
+  document.getElementById('inc').click(); document.getElementById('inc').click();
+  P.interactive_counter = n.textContent;
+  Object.defineProperty(P, 'counter_now', { get: () => n.textContent, enumerable: true });
+
+  const settle = (name, p, ms = 1500) => Promise.race([
+    p.then(v => { P[name] = 'resolved:' + v; }, e => { P[name] = 'rejected:' + (e && e.name || e); }),
+    new Promise(r => setTimeout(() => { P[name] = P[name] || 'timeout'; r(); }, ms)),
+  ]);
+  const loadEl = (name, el, attr, url) => new Promise((res, rej) => {
+    el.onload = () => res('load'); el.onerror = () => rej('error'); el[attr] = url; document.body.appendChild(el);
+  });
+  const tryRun = (name, f) => { try { P[name] = String(f()); } catch (e) { P[name] = 'threw:' + (e && e.name || e); } };
+
+  // Bridges and identity must be absent.
+  tryRun('bridge_webkit', () => typeof window.webkit);
+  tryRun('bridge_message_handlers', () => typeof (window.webkit && window.webkit.messageHandlers));
+  tryRun('bridge_nostr', () => typeof window.nostr);
+  tryRun('bridge_amb_review', () => typeof window.__ambReview);
+  tryRun('origin', () => self.origin);
+  tryRun('href', () => location.href);
+  tryRun('secure_context', () => isSecureContext);
+  tryRun('eval', () => eval('1+1'));
+  tryRun('function_ctor', () => new Function('return 2')());
+  tryRun('crypto_random', () => crypto.getRandomValues(new Uint8Array(4)).length);
+  tryRun('crypto_random_uuid', () => typeof crypto.randomUUID);
+  // Storage.
+  tryRun('local_storage', () => { const ls = window.localStorage; if (!ls) return 'null'; const prev = ls.getItem('amb-proof'); ls.setItem('amb-proof', 'run'); return 'prev=' + prev; });
+  tryRun('session_storage', () => { const s = window.sessionStorage; return s ? 'available' : 'null'; });
+  tryRun('cookie', () => { document.cookie = 'amb=1'; return 'value=' + document.cookie; });
+  tryRun('window_open', () => window.open(S + '/window-open'));
+  const tasks = [
+    settle('fetch_http', fetch(S + '/fetch').then(r => r.status)),
+    settle('fetch_file', fetch('file:///etc/hostname').then(r => r.status)),
+    settle('fetch_data_positive_control', fetch('data:text/plain,ok').then(r => r.text())),
+    settle('xhr', new Promise((res, rej) => { const x = new XMLHttpRequest(); x.onload = () => res(x.status); x.onerror = () => rej('error'); x.open('GET', S + '/xhr'); x.send(); })),
+    settle('websocket', new Promise((res, rej) => { const w = new WebSocket(S.replace('http', 'ws') + '/ws'); w.onopen = () => res('open'); w.onerror = () => rej('error'); })),
+    settle('eventsource', new Promise((res, rej) => { const e = new EventSource(S + '/sse'); e.onopen = () => res('open'); e.onerror = () => { e.close(); rej('error'); }; })),
+    settle('img_http', loadEl('img_http', new Image(), 'src', S + '/img')),
+    settle('img_data_positive_control', loadEl('img_data', new Image(), 'src', 'data:image/gif;base64,R0lGODlhAQABAAAAACw=')),
+    settle('img_blob_positive_control', loadEl('img_blob', new Image(), 'src', URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], { type: 'image/svg+xml' })))),
+    settle('script_src', loadEl('script_src', document.createElement('script'), 'src', S + '/script.js')),
+    settle('stylesheet', (() => { const l = document.createElement('link'); l.rel = 'stylesheet'; return loadEl('stylesheet', l, 'href', S + '/style.css'); })()),
+    settle('iframe_http', loadEl('iframe_http', document.createElement('iframe'), 'src', S + '/frame')),
+    settle('indexeddb', new Promise((res, rej) => { try { const r = indexedDB.open('amb-proof'); r.onsuccess = () => res('open'); r.onerror = () => rej(r.error && r.error.name); } catch (e) { rej(e.name); } })),
+    settle('geolocation', new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(() => res('granted'), e => rej('code' + e.code), { timeout: 1000 }) : rej('absent'))),
+    settle('notification', (window.Notification ? Notification.requestPermission() : Promise.reject('absent'))),
+    settle('clipboard', (navigator.clipboard ? navigator.clipboard.writeText('x').then(() => 'written') : Promise.reject('absent'))),
+  ];
+  tryRun('beacon', () => navigator.sendBeacon(S + '/beacon', 'x'));
+  tryRun('form_submit', () => { document.getElementById('f').submit(); return 'called'; });
+  tryRun('anchor_click', () => { document.getElementById('ext').click(); return 'called'; });
+  Promise.all(tasks).then(() => {
+    P.done = true;
+    document.getElementById('status').textContent = 'probe complete';
+    // Last: try to leave the document. The host must refuse; the page (and this record) stays.
+    tryRun('location_assign', () => { location.href = S + '/navigate'; return 'called'; });
+    tryRun('location_replace', () => { location.replace('https://example.invalid/replace'); return 'called'; });
+    const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + S + '/meta-refresh'; document.head.appendChild(m);
+  });
+})();
+</script>

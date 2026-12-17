@@ -3,6 +3,7 @@ package studio.otherstuff.ambulando.linux.integration
 import studio.otherstuff.ambulando.linux.core.Capability
 import studio.otherstuff.ambulando.linux.core.CapabilityStatus
 import studio.otherstuff.ambulando.linux.core.PlatformFacts
+import studio.otherstuff.ambulando.linux.core.artefacts.ViewerAvailability
 import studio.otherstuff.ambulando.linux.core.session.IdentityView
 import studio.otherstuff.ambulando.linux.core.session.KeyringView
 import studio.otherstuff.ambulando.linux.core.session.SessionState
@@ -12,7 +13,7 @@ import studio.otherstuff.ambulando.linux.core.session.SessionState
  * this build actually does; nothing is reported as available without a check.
  */
 object Capabilities {
-    fun report(platform: PlatformFacts, colorScheme: ColorSchemeReading?, awtToolkit: String, session: SessionState? = null): List<Capability> = listOf(
+    fun report(platform: PlatformFacts, colorScheme: ColorSchemeReading?, awtToolkit: String, session: SessionState? = null, viewer: ViewerAvailability? = null): List<Capability> = listOf(
         Capability(
             "Display",
             if (awtToolkit.contains("Headless", ignoreCase = true)) CapabilityStatus.Unavailable else CapabilityStatus.Available,
@@ -29,7 +30,8 @@ object Capabilities {
         keyring(session?.keyring),
         account(session),
         connection(session),
-        Capability("Browser and Autopilot", CapabilityStatus.NotImplemented, "arrives in M1C"),
+        artefactViewer(viewer),
+        Capability("Autopilot status", CapabilityStatus.Available, "read-only, signed by the unlocked account; no agent commands"),
         Capability("Notifications and URL handler", CapabilityStatus.NotImplemented, "not started"),
     )
 
@@ -37,6 +39,12 @@ object Capabilities {
         KeyringView.Available -> Capability("Secret Service (keyring)", CapabilityStatus.Available, "answers; identity secrets are kept there")
         is KeyringView.Unavailable -> Capability("Secret Service (keyring)", CapabilityStatus.Unavailable, view.reason + " Nothing is stored elsewhere.")
         KeyringView.Unknown, null -> Capability("Secret Service (keyring)", CapabilityStatus.Unknown, "not checked yet")
+    }
+
+    private fun artefactViewer(viewer: ViewerAvailability?): Capability = when (viewer) {
+        is ViewerAvailability.Available -> Capability("HTML artefact viewer", CapabilityStatus.Available, "separate sandboxed window: ${viewer.detail}")
+        is ViewerAvailability.Unavailable -> Capability("HTML artefact viewer", CapabilityStatus.Unavailable, viewer.reason + (viewer.advice?.let { " $it" } ?: ""))
+        ViewerAvailability.Checking, null -> Capability("HTML artefact viewer", CapabilityStatus.Unknown, "not checked yet")
     }
 
     /** The identity's state only: no key, account ID or workspace name is included. */

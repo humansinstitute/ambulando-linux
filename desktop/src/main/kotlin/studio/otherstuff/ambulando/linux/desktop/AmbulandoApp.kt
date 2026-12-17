@@ -264,7 +264,7 @@ private fun Content(state: ShellState, controller: AppController, focus: FocusRe
                     gated && session.activeWorkspaceId == null && identity is IdentityView.Unlocked -> AddWorkspaceScreen(session, account!!, focus)
                     else -> when (val route = state.route) {
                         Route.Home -> HomeScreen(controller, focus)
-                        is Route.Section -> SectionScreen(route.section, focus)
+                        is Route.Section -> SectionRoute(route.section, controller, session.unlocked, focus)
                         Route.Settings -> SettingsScreen(state, controller, focus)
                         Route.Diagnostics -> DiagnosticsScreen(controller, focus)
                         Route.AddWorkspace -> if (account != null) AddWorkspaceScreen(session, account, focus) else HomeScreen(controller, focus)
@@ -272,5 +272,17 @@ private fun Content(state: ShellState, controller: AppController, focus: FocusRe
                 }
             }
         }
+    }
+}
+
+/** Sections with a Linux screen show it to an unlocked account; the others say when they arrive. */
+@Composable
+private fun SectionRoute(section: AppSection, controller: AppController, unlocked: Boolean, focus: FocusRegions) {
+    val artefacts = controller.artefacts
+    val agents = controller.agents
+    when {
+        section == AppSection.Artefacts && artefacts != null && unlocked -> ArtefactsScreen(artefacts, focus)
+        section == AppSection.Agents && agents != null && unlocked -> AgentsScreen(agents, focus)
+        else -> SectionScreen(section, focus)
     }
 }

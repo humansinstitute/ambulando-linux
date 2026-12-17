@@ -109,8 +109,8 @@ esac
 
 deps_command() {
   case "$target" in
-    omarchy|arch) printf 'sudo pacman -S --needed jdk21-openjdk git libglvnd fontconfig libsecret gnome-keyring' ;;
-    ubuntu) printf 'sudo apt-get update && sudo apt-get install -y openjdk-21-jdk git libegl1 libgl1 fontconfig libsecret-tools gnome-keyring' ;;
+    omarchy|arch) printf 'sudo pacman -S --needed jdk21-openjdk git libglvnd fontconfig libsecret gnome-keyring webkitgtk-6.0 python-gobject bubblewrap xdg-dbus-proxy' ;;
+    ubuntu) printf 'sudo apt-get update && sudo apt-get install -y openjdk-21-jdk git libegl1 libgl1 fontconfig libsecret-tools gnome-keyring gir1.2-webkit-6.0 gir1.2-gtk-4.0 python3-gi bubblewrap xdg-dbus-proxy' ;;
     *) printf '' ;;
   esac
 }
@@ -168,6 +168,11 @@ if [[ "$target" != "non-linux" ]] && command -v ldconfig >/dev/null 2>&1; then
   # the app starts but refuses to store an identity (it never falls back to a file).
   if ! command -v secret-tool >/dev/null 2>&1; then
     warn "secret-tool (libsecret) is not installed: Ambulando cannot keep your identity until it is. Install it with: $(deps_command)"
+  fi
+  # HTML artefacts open only in the sandboxed viewer (system Python 3 with PyGObject, WebKitGTK 6.0, GTK 4,
+  # bubblewrap). Without them the app runs and says artefacts cannot be opened; it never shows them unsandboxed.
+  if ! command -v bwrap >/dev/null 2>&1 || ! /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("WebKit", "6.0")' >/dev/null 2>&1; then
+    warn "the artefact viewer's packages (WebKitGTK 6.0 for Python, GTK 4, bubblewrap) are missing: HTML artefacts will not open. Install them with: $(deps_command)"
   fi
 fi
 
@@ -246,6 +251,7 @@ installed=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
   # Verify the copy before it can become active.
   [[ -x "$staging/bin/$APP_NAME" ]] || { rm -rf "$staging"; die "staged copy is incomplete"; }
+  [[ -f "$staging/libexec/artefact-host/artefact-host.py" ]] || warn "this app image has no artefact viewer; HTML artefacts will not open"
   if [[ -d "$destination" ]]; then
     # Reinstalling the same build: move the old copy aside before replacing it.
     local aside="$versions_dir/.replaced-$release.$$"

@@ -85,6 +85,8 @@ val linuxLauncher = tasks.register("linuxLauncher") {
         appendLine("app_home=\"$(cd \"$(dirname \"$0\")/..\" && pwd -P)\"")
         append("exec \"\$app_home/runtime/bin/java\"")
         appJvmArgs.forEach { append(" '").append(it).append("'") }
+        // Where the app finds files installed beside it, such as the artefact viewer in libexec/.
+        append(" \"-Dambulando.appHome=\$app_home\"")
         appendLine(" -cp \"\$app_home/lib/*\" $mainClassName \"\$@\"")
     }
     inputs.property("text", text)
@@ -136,5 +138,10 @@ tasks.register<Sync>("linuxAppImage") {
     from(linuxLauncher) {
         into("bin")
         filePermissions { unix("rwxr-xr-x") }
+    }
+    // The sandboxed artefact viewer (run as `python3 -I`; read-only, not executable on its own).
+    from(rootProject.file("integration/artefact-host/artefact-host.py")) {
+        into("libexec/artefact-host")
+        filePermissions { unix("rw-r--r--") }
     }
 }

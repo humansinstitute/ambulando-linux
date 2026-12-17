@@ -15,7 +15,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import studio.otherstuff.ambulando.core.transport.OkHttpEventStreamTransport
 import studio.otherstuff.ambulando.core.transport.OkHttpTransport
+import studio.otherstuff.ambulando.linux.core.agents.AgentsController
+import studio.otherstuff.ambulando.linux.core.agents.RuntimeAgentsSource
+import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactsController
+import studio.otherstuff.ambulando.linux.core.artefacts.RuntimeArtefactSource
 import studio.otherstuff.ambulando.linux.core.session.KeyringView
+import studio.otherstuff.ambulando.linux.integration.artefacts.PortalUriOpener
+import studio.otherstuff.ambulando.linux.integration.artefacts.WebKitArtefactHost
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
 import studio.otherstuff.ambulando.linux.core.session.SessionEnvironment
 import studio.otherstuff.ambulando.linux.integration.secrets.KeyringIdentity
@@ -53,11 +59,13 @@ fun main(args: Array<String>) {
     KeyringIdentity.ensurePrivateDirectory(paths.data)
     val keyringIdentity = KeyringIdentity(File(paths.data, "identity")) { profile -> SecretService(ProcessSecretTool(), profile) }
     val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val identityService = keyringIdentity.identityService()
+    val transport = OkHttpTransport()
     val session = LinuxSession(
         SessionEnvironment(
             dataDirectory = paths.data,
-            identity = keyringIdentity.identityService(),
-            transport = OkHttpTransport(),
+            identity = identityService,
+            transport = transport,
             events = OkHttpEventStreamTransport(),
             keyringStatus = {
                 withContext(Dispatchers.IO) {
@@ -72,6 +80,20 @@ fun main(args: Array<String>) {
         sessionScope,
     )
     session.start()
+    // HTML artefacts render only in the sandboxed viewer process installed with the app image; product UI stays Compose.
+    val artefacts = ArtefactsController(
+        session.state,
+        RuntimeArtefactSource(session.runtimes, identityService),
+        WebKitArtefactHost(
+            helper = WebKitArtefactHost.installedHelper(System.getProperty("ambulando.appHome")),
+            python = WebKitArtefactHost.systemPython(),
+            installAdvice = WebKitArtefactHost.installAdvice(probe.facts().target),
+        ),
+        sessionScope,
+        PortalUriOpener(),
+    ).also { it.start() }
+    // Read-only Autopilot status, signed by the unlocked account (never a bot identity).
+    val agents = AgentsController(session.state, RuntimeAgentsSource(session.runtimes, identityService, transport), sessionScope).also { it.start() }
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("ambulando-icon.png")
         ?.use { ImageIO.read(it) }
         ?.let { BitmapPainter(it.toComposeImageBitmap()) }
@@ -93,17 +115,21 @@ fun main(args: Array<String>) {
                         build = build,
                         platform = facts,
                         paths = paths.describe() + ("Preferences file" to paths.preferencesFile.path) + ("Identity" to keyringIdentity.directory.path),
-                        capabilities = Capabilities.report(facts, inputs.colorScheme, Toolkit.getDefaultToolkit().javaClass.name, inputs.session),
+                        capabilities = Capabilities.report(facts, inputs.colorScheme, Toolkit.getDefaultToolkit().javaClass.name, inputs.session, artefacts.state.value.viewer),
                         preferences = inputs.preferences,
                         preferencesProblem = inputs.preferencesProblem,
                         homeDirectory = System.getProperty("user.home"),
                     )
                 },
                 session = session,
+                artefacts = artefacts,
+                agents = agents,
             )
         }
         Window(
             onCloseRequest = {
+                // Artefact viewer windows belong to this app; they close with it.
+                artefacts.closeAll()
                 // Let queued writes stay queued: they are durable and resume at the next start.
                 runBlocking { withTimeoutOrNull(3_000) { session.close() } }
                 sessionScope.cancel()
