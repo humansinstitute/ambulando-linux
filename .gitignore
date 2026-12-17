@@ -1,0 +1,29 @@
+# Operational records: worker briefs, handoffs, evidence, device records
+tmp/docs/handoffs/
+
+# Build outputs and tooling caches
+build/
+.gradle/
+.kotlin/
+out/
+*.class
+*.log
+
+# Local configuration and secrets (never commit)
+local.properties
+.env
+.env.*
+*.keystore
+*.jks
+*.pem
+*.key
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Disposable test and packaging output
+test-results/
+packaging/out/
