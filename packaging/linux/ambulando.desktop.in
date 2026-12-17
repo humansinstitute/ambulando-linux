@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Ambulando
+GenericName=Workspace client
+Comment=Chat, tasks and artefacts for your Ambulando workspaces
+Exec=@LAUNCHER@
+TryExec=@LAUNCHER@
+Icon=@APP_ID@
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+StartupNotify=true
+StartupWMClass=ambulando
