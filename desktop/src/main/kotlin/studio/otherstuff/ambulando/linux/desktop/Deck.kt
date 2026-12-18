@@ -1,5 +1,11 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.heightIn
+import studio.otherstuff.ambulando.linux.core.AppSection
+import studio.otherstuff.ambulando.linux.core.Route
+import studio.otherstuff.ambulando.linux.core.ShellCommand
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +68,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import studio.otherstuff.ambulando.core.deck.DeckActivity
+import studio.otherstuff.ambulando.linux.core.work.TableTime
+import studio.otherstuff.ambulando.linux.core.work.TaskStatus
+import studio.otherstuff.ambulando.linux.core.work.TaskTable
+import studio.otherstuff.ambulando.linux.core.work.WorkController
 import studio.otherstuff.ambulando.linux.core.session.ConversationSummaryView
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
 import studio.otherstuff.ambulando.linux.core.session.SessionState
@@ -79,7 +89,8 @@ import java.util.Locale
  * column (Goals, Pinned, In progress) — or one column below that.
  *
  * Everything shown is real local data: Latest updates are the workspace's conversations from the local store. Linux
- * has no briefings, goals, pins or tasks yet, so those cards say so instead of showing placeholders.
+ * has no briefings, goals or pins yet, so those cards say so instead of showing placeholders. In progress lists the
+ * workspace's local in-progress tasks.
  */
 @Composable
 fun DeckScreen(state: SessionState, session: LinuxSession, controller: AppController, focus: FocusRegions) {
@@ -102,12 +113,12 @@ fun DeckScreen(state: SessionState, session: LinuxSession, controller: AppContro
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.Top) {
                         ActivityColumn(state, session, controller, now, Modifier.width(contentWidth - sideWidth - 36.dp))
-                        SupportingColumn(Modifier.width(sideWidth))
+                        SupportingColumn(controller, Modifier.width(sideWidth))
                     }
                 } else {
                     ActivityColumn(state, session, controller, now, Modifier.fillMaxWidth())
                     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(colors.deckDivider))
-                    SupportingColumn(Modifier.fillMaxWidth())
+                    SupportingColumn(controller, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -147,6 +158,10 @@ private fun BriefingCard() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Mac: with no saved briefing the author avatar is the "R" monogram tile.
+            Box(Modifier.size(22.dp).background(colors.monogram, RoundedCornerShape(5.dp)).testTag("home-briefing-monogram"), contentAlignment = Alignment.Center) {
+                Text("R", color = colors.monogramForeground, fontSize = glyphSize(22.dp, 0.5f), fontWeight = FontWeight.Bold)
+            }
             Text("Daily briefing", Modifier.semantics { heading() }, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold)
             Row(
                 Modifier.background(colors.muted, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 2.dp)
@@ -408,15 +423,58 @@ private fun ActivityRow(row: ConversationSummaryView, onOpen: () -> Unit) {
 }
 
 /**
- * Mac supporting column: Goals, Pinned and In progress. Linux does not read goals, pins or tasks yet; each card says
- * so rather than showing counts or sample items.
+ * Mac supporting column: Goals, Pinned and In progress. Linux does not read goals or pins yet, and those cards say so
+ * rather than showing counts or sample items. In progress is Mac `UnifiedInProgressSection`: the workspace's
+ * in-progress tasks from the local store (at most five, newest first), the total, and View all to open Tasks.
  */
 @Composable
-private fun SupportingColumn(modifier: Modifier) {
+private fun SupportingColumn(controller: AppController, modifier: Modifier) {
     Column(modifier.testTag("deck-supporting"), verticalArrangement = Arrangement.spacedBy(26.dp)) {
         SupportingSection("Goals", "Goals are not in this Linux build yet. Set and follow them in the Mac or Android app.", "deck-goals")
         SupportingSection("Pinned", "Pins are not in this Linux build yet.", "deck-pinned")
-        SupportingSection("In progress", "Tasks are not in this Linux build yet.", "deck-in-progress")
+        val work = controller.work
+        if (work == null) SupportingSection("In progress", "Tasks are not in this Linux build yet.", "deck-in-progress")
+        else InProgressSection(work, controller)
+    }
+}
+
+@Composable
+private fun InProgressSection(work: WorkController, controller: AppController) {
+    val colors = LocalAmbColors.current
+    val state by work.state.collectAsState()
+    val visible = TaskTable.inProgress(state.snapshot)
+    Column(Modifier.testTag("deck-in-progress"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("In progress", Modifier.semantics { heading() }, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold)
+            Text("${TaskTable.inProgressCount(state.snapshot)}", Modifier.testTag("deck-in-progress-count"), color = colors.mutedForeground, fontSize = AmbType.caption, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            ViewAllLink("View all", "deck-in-progress-view-all") { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Tasks))) }
+        }
+        if (visible.isEmpty()) {
+            Text(
+                if (state.loaded) "No tasks currently in progress." else "Reading tasks…",
+                Modifier.padding(vertical = 4.dp).testTag("deck-in-progress-empty"), color = colors.mutedForeground, fontSize = AmbType.caption,
+            )
+        } else {
+            Column {
+                visible.forEach { task ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(vertical = 5.dp).testTag("deck-in-progress-row"),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val name = task.assigneeName
+                        if (name != null) InitialsAvatar(name, 18.dp) else Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { TaskStatusRing(TaskStatus.InProgress, 13.dp) }
+                        Text(task.title, Modifier.weight(1f), color = colors.foreground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val first = name?.split(' ')?.firstOrNull()?.takeIf { it.isNotBlank() }
+                        Text(
+                            listOfNotNull(first, TableTime.label(task.updatedAt).takeIf { it.isNotEmpty() }).joinToString(" · "),
+                            color = colors.mutedForeground, fontSize = AmbType.caption, maxLines = 1,
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.deckDivider))
+                }
+            }
+        }
     }
 }
 

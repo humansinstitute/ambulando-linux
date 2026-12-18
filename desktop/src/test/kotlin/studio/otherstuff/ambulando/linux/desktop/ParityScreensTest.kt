@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.captureToImage
@@ -49,7 +50,12 @@ import studio.otherstuff.ambulando.core.nostr.Bech32
 import studio.otherstuff.ambulando.core.nostr.NostrKeys
 import studio.otherstuff.ambulando.linux.core.ThemePreference
 import studio.otherstuff.ambulando.linux.core.Route
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import studio.otherstuff.ambulando.linux.core.work.RuntimeWorkSource
+import studio.otherstuff.ambulando.linux.core.work.WorkController
 import studio.otherstuff.ambulando.core.sample.SampleHosts
 import studio.otherstuff.ambulando.core.sample.SampleIds
 import studio.otherstuff.ambulando.core.sample.SampleTower
@@ -175,6 +181,9 @@ class ParityScreensTest {
         ).also { it.start() }
     }
 
+    /** Tasks, artefacts and files from the session's local store, refreshed from the SampleTower. */
+    private val work: WorkController by lazy { WorkController(session.state, RuntimeWorkSource(session.runtimes), scope).also { it.start() } }
+
     private fun controller(theme: ThemePreference) = AppController(
         initial = PreferencesLoad(UiPreferences(theme = theme, lastRoute = "home")),
         store = object : PreferencesStore {
@@ -188,11 +197,14 @@ class ParityScreensTest {
         gatherDiagnostics = { DiagnosticsReport(emptyList()) },
         session = session,
         agents = agents,
+        work = work,
     )
 
-    private fun ComposeUiTest.show(controller: AppController, width: Dp, height: Dp) {
+    private fun ComposeUiTest.show(controller: AppController, width: Dp, height: Dp, textScale: Float) {
         val focus = FocusRegions()
         setContent {
+          val density = LocalDensity.current
+          CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * textScale)) {
             val root = remember { FocusRequester() }
             Box(
                 Modifier.size(width, height)
@@ -201,6 +213,7 @@ class ParityScreensTest {
                     .focusable(),
             ) { AmbulandoApp(controller, focus) }
             LaunchedEffect(Unit) { root.requestFocus() }
+          }
         }
         waitForIdle()
     }
@@ -225,6 +238,20 @@ class ParityScreensTest {
         }
     }
 
+    /** Waits until [count] is positive and unchanged for a second: the queued NStack list reads have landed. */
+    private fun ComposeUiTest.settled(what: String, count: () -> Int) {
+        var last = -1
+        var since = System.currentTimeMillis()
+        runCatching {
+            waitUntil(timeoutMillis = 30_000) {
+                val now = count()
+                if (now != last) { last = now; since = System.currentTimeMillis() }
+                now > 0 && System.currentTimeMillis() - since >= 1_000
+            }
+        }.onFailure { throw AssertionError("$what never settled; last count $last", it) }
+        waitForIdle()
+    }
+
     private fun ComposeUiTest.exists(tag: String) = runCatching { onNodeWithTag(tag).assertExists() }.isSuccess
     private fun ComposeUiTest.waitForTag(tag: String) = waitUntil(timeoutMillis = 20_000) { exists(tag) }
     private fun ComposeUiTest.chord(keys: List<Key>) {
@@ -235,12 +262,12 @@ class ParityScreensTest {
         waitForIdle()
     }
 
-    private fun walk(theme: ThemePreference, width: Int, height: Int) = runDesktopComposeUiTest(width = width, height = height) {
-        val suffix = "${theme.name.lowercase()}-$width"
+    private fun walk(theme: ThemePreference, width: Int, height: Int, textScale: Float = 1f) = runDesktopComposeUiTest(width = width, height = height) {
+        val suffix = "${theme.name.lowercase()}-$width" + if (textScale != 1f) "-text${(textScale * 100).toInt()}" else ""
         val controller = controller(theme)
         session.start()
         await("no identity") { it.identity == IdentityView.None }
-        show(controller, width.dp, height.dp)
+        show(controller, width.dp, height.dp, textScale)
 
         // Signed out: the Mac's import screen alone in the window, no navigation around it.
         waitForTag("identity-nsec")
@@ -334,19 +361,72 @@ class ParityScreensTest {
         screenshot("12-palette-$suffix")
         chord(listOf(Key.Escape))
 
-        // A section Linux does not have yet, a sidebar destination Linux does not have yet, then Settings.
+        // Tasks (Ctrl+3): the Mac list over the sample workspace's real tasks, then the board.
         chord(listOf(Key.CtrlLeft, Key.Three))
-        runCatching { waitForTag("section-status") }
+        runCatching { waitForTag("tasks-page") }
             .onFailure { throw AssertionError("after Ctrl+3 the route was ${controller.state.value.route}", it) }
-        screenshot("13-tasks-unavailable-$suffix")
+        settled("tasks") { work.state.value.snapshot.tasks.size }
+        val task = work.state.value.snapshot.tasks.first()
+        waitForTag("task-row-${task.id}")
+        onNodeWithTag("tasks-new").assertIsNotEnabled().assert(hasContentDescription("not available on Linux yet", substring = true))
+        onNodeWithTag("section-status").assertDoesNotExist()
+        screenshot("13-tasks-$suffix")
+        // The search filters the local list.
+        onNodeWithTag("tasks-search").performTextInput(task.title)
+        waitForIdle()
+        onNodeWithTag("task-row-${task.id}").assertExists()
+        screenshot("13b-tasks-search-$suffix")
+        onNodeWithTag("tasks-search").performTextClearance()
+        onNodeWithTag("tasks-layout-board").performClick()
+        waitForTag("tasks-board")
+        screenshot("13c-tasks-board-$suffix")
+        onNodeWithTag("tasks-layout-list").performClick()
+
+        // Artefacts (Ctrl+4) and Files (Ctrl+5): the sample docs, artefact files, folders and files.
+        // The test root takes keys only through a focused node (the real window takes them at window level).
+        onNodeWithTag("tasks-search").requestFocus()
+        chord(listOf(Key.CtrlLeft, Key.Four))
+        runCatching { waitForTag("artefacts-page") }
+            .onFailure { throw AssertionError("after Ctrl+4 the route was ${controller.state.value.route}", it) }
+        settled("artefacts") { work.state.value.snapshot.artefacts.size }
+        waitForTag("artefact-row-${work.state.value.snapshot.artefacts.first().id}")
+        screenshot("13d-artefacts-$suffix")
+        onNodeWithTag("artefacts-search").requestFocus()
+        chord(listOf(Key.CtrlLeft, Key.Five))
+        waitForTag("files-page")
+        settled("files") { work.state.value.snapshot.files.size + work.state.value.snapshot.folders.size }
+        screenshot("13e-files-$suffix")
+
+        // The Mac place pages Linux cannot fill yet: the Mac frame, disabled controls, no rows.
+        onNodeWithTag("sidebar-inbox").performClick()
+        waitForTag("inbox-page")
+        onNodeWithTag("inbox-capture").assertIsNotEnabled()
+        screenshot("14a-inbox-$suffix")
         onNodeWithTag("sidebar-goals").performClick()
         waitUntil(timeoutMillis = 5_000) { controller.state.value.route == Route.Place(studio.otherstuff.ambulando.linux.core.Destination.Goals) }
-        screenshot("14-goals-unavailable-$suffix")
-        // Agents stays the supported read-only section, reached from the sidebar.
+        waitForTag("goals-page")
+        screenshot("14-goals-$suffix")
+        onNodeWithTag("sidebar-routines").performClick()
+        waitForTag("routines-page")
+        screenshot("14c-routines-$suffix")
+        onNodeWithTag("sidebar-apps").performClick()
+        waitForTag("apps-page")
+        screenshot("14d-apps-$suffix")
+        // Agents stays the supported read-only section, reached from the sidebar, now in the Mac roster layout.
         onNodeWithTag("sidebar-agents").performClick()
         waitForTag("agents-status")
         onNodeWithText("Synthetic helper").assertExists()
         screenshot("14b-agents-$suffix")
+        onNodeWithTag("agent-row").performClick()
+        waitForTag("agent-detail")
+        assertTrue(onAllNodesWithText("Read only for you").fetchSemanticsNodes().size >= 2)
+        screenshot("14e-agent-detail-$suffix")
+        onNodeWithTag("agents-settings").performClick()
+        waitForTag("agents-status")
+        // The Deck's In progress lists the local in-progress tasks.
+        onNodeWithTag("sidebar-home").performClick()
+        waitForTag("deck-in-progress")
+        screenshot("06b-deck-in-progress-$suffix")
         onNodeWithTag("sidebar-workspace-menu").performClick()
         waitForTag("sidebar-lock")
         assertShowsRealBuild()
@@ -383,4 +463,9 @@ class ParityScreensTest {
     @Test fun darkAtTheMacWindowSize() = walk(ThemePreference.Dark, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
     @Test fun lightAtAHalfTile() = walk(ThemePreference.Light, 900, 820)
     @Test fun darkAtAHalfTile() = walk(ThemePreference.Dark, 900, 820)
+    @Test fun lightAtTheNarrowWidth() = walk(ThemePreference.Light, 760, 820)
+    @Test fun darkAtTheNarrowWidth() = walk(ThemePreference.Dark, 760, 820)
+    @Test fun lightWithLargerText() = walk(ThemePreference.Light, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, 1.3f)
+    @Test fun lightWithLargestText() = walk(ThemePreference.Light, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, 1.75f)
+    @Test fun darkWithLargestTextNarrow() = walk(ThemePreference.Dark, 760, 820, 1.75f)
 }

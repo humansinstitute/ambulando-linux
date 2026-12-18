@@ -189,7 +189,7 @@ fun AccentTextButton(text: String, onClick: () -> Unit, tag: String, modifier: M
 fun SquareMonogram(name: String, size: Dp, modifier: Modifier = Modifier) {
     val colors = LocalAmbColors.current
     Box(modifier.size(size).background(colors.monogram, RoundedCornerShape(size * 0.2f)), contentAlignment = Alignment.Center) {
-        Text(initials(name), color = colors.monogramForeground, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(initials(name), color = colors.monogramForeground, fontSize = glyphSize(size, 0.45f), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -290,6 +290,24 @@ internal object NotOnLinux {
     const val NEW_CHANNEL = "Creating channels is not available on Linux yet."
     const val BRIEFING_DAYS = "Earlier briefings are not available on Linux yet."
     const val BRIEFING = "Daily briefings are not available on Linux yet."
+    const val BULK = "Selecting several items for bulk changes is not available on Linux yet."
+    const val NEW_TASK = "Creating tasks is not available on Linux yet."
+    const val TASK_DETAIL = "Task details and changes are not available on Linux yet."
+    const val TASK_BOARD = "The task board is not available on Linux yet."
+    const val NEW_ARTEFACT = "Creating artefacts is not available on Linux yet."
+    const val ARTEFACT_OPEN = "Only HTML artefacts open on Linux so far. Documents, whiteboards and System Flows open on the Mac and Android apps."
+    const val UPLOAD = "Uploading files is not available on Linux yet."
+    const val FILE_OPEN = "Opening and downloading channel files is not available on Linux yet."
+    const val GOALS = "Goals are not available on Linux yet. Set and follow them in the Mac or Android app."
+    const val NEW_GOAL = "Creating goals is not available on Linux yet."
+    const val INBOX = "The personal Inbox is not available on Linux yet. Capture and review it in the Mac or Android app."
+    const val CAPTURE = "Capturing to the Inbox is not available on Linux yet."
+    const val ROUTINES_PAGE = "Routines are not available on Linux yet. Build, run and review them in the Mac app."
+    const val APPS = "Apps are not available on Linux yet. Open WApps and napplets in the Mac or Android app."
+    const val NEW_AGENT = "Creating agents is not available on Linux yet."
+    const val AGENT_SETTINGS = "Agent execution settings are not available on Linux yet."
+    const val AGENT_ACTIVITY = "Agent activity is not available on Linux yet."
+    const val PINS = "Pinned items are not available on Linux yet."
 }
 
 /**

@@ -1,5 +1,8 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -461,8 +464,12 @@ private fun Sidebar(state: ShellState, shown: Route, chatChannel: Boolean, contr
     val colors = LocalAmbColors.current
     val session by controller.sessionState.collectAsState()
     Column(modifier.background(colors.card).testTag("sidebar").focusGroup().semantics { paneTitle = "Sidebar" }) {
+      // When expanded scopes or larger text overflow the sidebar, a thin scroll indicator shows there is more below
+      // (the Mac's overlay scroller); rows are never cut off without one.
+      val sidebarScroll = rememberScrollState()
+      Box(Modifier.weight(1f).fillMaxWidth()) {
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxSize().verticalScroll(sidebarScroll).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             SidebarRow(
@@ -484,6 +491,17 @@ private fun Sidebar(state: ShellState, shown: Route, chatChannel: Boolean, contr
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.border)
             WorkspaceNavigation(shown, chatChannel, session, controller)
         }
+        if (sidebarScroll.maxValue > 0) {
+            VerticalScrollbar(
+                rememberScrollbarAdapter(sidebarScroll),
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp).testTag("sidebar-scrollbar"),
+                style = LocalScrollbarStyle.current.copy(
+                    thickness = 6.dp, shape = RoundedCornerShape(3.dp),
+                    unhoverColor = colors.borderStrong.copy(alpha = 0.7f), hoverColor = colors.mutedForeground.copy(alpha = 0.6f),
+                ),
+            )
+        }
+      }
         WorkspaceFooter(state, session, controller)
     }
 }
@@ -729,6 +747,22 @@ private fun Content(state: ShellState, shown: Route, chatChannel: Boolean, contr
         Box(modifier.background(colors.deckPage).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
             DeckScreen(session, account, controller, focus)
         }
+        return
+    }
+    // The Mac list pages (Tasks, Artefacts, Files), the Agents split and the place pages own their layout and scrolling.
+    val page: (@Composable () -> Unit)? = if (!open) null else when (shown) {
+        Route.Section(AppSection.Tasks) -> controller.work?.let { work -> { TasksPage(work, focus) } }
+        Route.Section(AppSection.Artefacts) -> controller.work?.let { work -> { ArtefactsPage(work, controller.artefacts, focus) } }
+        Route.Section(AppSection.Files) -> controller.work?.let { work -> { FilesPage(work, focus) } }
+        Route.Section(AppSection.Agents) -> controller.agents?.let { agents -> { AgentsScreen(agents, focus) } }
+        Route.Section(AppSection.Apps) -> { { AppsPage(focus) } }
+        Route.Place(Destination.Inbox) -> { { InboxPage(focus) } }
+        Route.Place(Destination.Goals) -> { { GoalsPage(focus) } }
+        Route.Place(Destination.Routines) -> { { RoutinesPage(focus) } }
+        else -> null
+    }
+    if (page != null) {
+        Box(modifier.background(colors.background).testTag("content").focusGroup().semantics { paneTitle = "Content" }) { page() }
         return
     }
     Box(modifier.background(colors.deckPage).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {

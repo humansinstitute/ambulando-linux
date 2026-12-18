@@ -20,6 +20,7 @@ import studio.otherstuff.ambulando.linux.core.ShellState
 import studio.otherstuff.ambulando.linux.core.ThemePreference
 import studio.otherstuff.ambulando.linux.core.UiPreferences
 import studio.otherstuff.ambulando.linux.core.agents.AgentsController
+import studio.otherstuff.ambulando.linux.core.work.WorkController
 import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactsController
 import studio.otherstuff.ambulando.linux.core.session.IdentityView
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
@@ -54,6 +55,8 @@ class AppController(
     val artefacts: ArtefactsController? = null,
     /** The read-only Agents section. Null where the section is not wired. */
     val agents: AgentsController? = null,
+    /** Local tasks, artefacts and files for the active workspace. Null where the work pages are not wired. */
+    val work: WorkController? = null,
 ) {
     /** Account and chat state; a fixed empty state when there is no session. */
     val sessionState: StateFlow<SessionState> = session?.state ?: MutableStateFlow(SessionState(identity = IdentityView.None)).asStateFlow()

@@ -554,7 +554,7 @@ fun WorkspaceAvatar(label: String, size: Dp, modifier: Modifier = Modifier) {
 fun PersonMonogram(name: String, size: Dp, modifier: Modifier = Modifier) {
     val colors = LocalAmbColors.current
     Box(modifier.size(size).background(colors.monogram, CircleShape), contentAlignment = Alignment.Center) {
-        Text(initials(name), color = colors.monogramForeground, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(initials(name), color = colors.monogramForeground, fontSize = glyphSize(size, 0.38f), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

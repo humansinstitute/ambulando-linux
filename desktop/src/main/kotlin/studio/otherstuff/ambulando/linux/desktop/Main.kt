@@ -21,6 +21,8 @@ import studio.otherstuff.ambulando.core.transport.OkHttpTransport
 import studio.otherstuff.ambulando.linux.core.agents.AgentsController
 import studio.otherstuff.ambulando.linux.core.agents.RuntimeAgentsSource
 import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactsController
+import studio.otherstuff.ambulando.linux.core.work.RuntimeWorkSource
+import studio.otherstuff.ambulando.linux.core.work.WorkController
 import studio.otherstuff.ambulando.linux.core.artefacts.RuntimeArtefactSource
 import studio.otherstuff.ambulando.linux.core.session.KeyringView
 import studio.otherstuff.ambulando.linux.integration.artefacts.PortalUriOpener
@@ -97,6 +99,8 @@ fun main(args: Array<String>) {
     ).also { it.start() }
     // Read-only Autopilot status, signed by the unlocked account (never a bot identity).
     val agents = AgentsController(session.state, RuntimeAgentsSource(session.runtimes, identityService, transport), sessionScope).also { it.start() }
+    // Tasks, artefacts and files from the local store, refreshed through the existing NStack record routes.
+    val work = WorkController(session.state, RuntimeWorkSource(session.runtimes), sessionScope).also { it.start() }
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("ambulando-icon.png")
         ?.use { ImageIO.read(it) }
         ?.let { BitmapPainter(it.toComposeImageBitmap()) }
@@ -127,6 +131,7 @@ fun main(args: Array<String>) {
                 session = session,
                 artefacts = artefacts,
                 agents = agents,
+                work = work,
             )
         }
         Window(

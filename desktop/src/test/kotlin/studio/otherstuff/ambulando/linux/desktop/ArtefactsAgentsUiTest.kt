@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,7 +32,15 @@ import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactWindowHandle
 import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactWindowListener
 import studio.otherstuff.ambulando.linux.core.artefacts.ArtefactsController
 import studio.otherstuff.ambulando.linux.core.artefacts.VerifiedHtml
+import studio.otherstuff.ambulando.linux.core.artefacts.ViewerAvailability
 import studio.otherstuff.ambulando.linux.core.session.IdentityView
+import studio.otherstuff.ambulando.linux.core.work.ArtefactItem
+import studio.otherstuff.ambulando.linux.core.work.ArtefactKind
+import studio.otherstuff.ambulando.linux.core.work.ChannelRef
+import studio.otherstuff.ambulando.linux.core.work.WorkController
+import studio.otherstuff.ambulando.linux.core.work.WorkKind
+import studio.otherstuff.ambulando.linux.core.work.WorkSnapshot
+import studio.otherstuff.ambulando.linux.core.work.WorkSource
 import studio.otherstuff.ambulando.linux.core.session.SessionState
 import studio.otherstuff.ambulando.linux.core.session.WorkspaceView
 import java.util.concurrent.CopyOnWriteArrayList
@@ -127,5 +136,49 @@ class ArtefactsAgentsUiTest {
         onNodeWithText("Synthetic helper").assertExists()
         onNodeWithText("Read only for you", substring = true).assertExists()
         onNodeWithText("Desk Autopilot").assertExists()
+    }
+
+    private class Work : WorkSource {
+        val snapshot = WorkSnapshot(
+            artefacts = listOf(
+                ArtefactItem("a-html", ArtefactKind.Html, "Launch plan", "c1", "2026-12-17T10:00:00Z", "f1"),
+                ArtefactItem("a-doc", ArtefactKind.Document, "Field notes", "c1", "2026-12-16T10:00:00Z", null),
+            ),
+            channels = listOf(ChannelRef("c1", "general", false)),
+        )
+        override fun observe(boundaryId: String): Flow<WorkSnapshot> = flowOf(snapshot)
+        override suspend fun refresh(boundaryId: String, kinds: Set<WorkKind>) = Unit
+    }
+
+    @Test fun artefactsPageOpensHtmlRowsInTheViewerAndLeavesDocumentsDisabled() = runComposeUiTest {
+        val host = Host(ArtefactHostAvailability.Available("WebKitGTK 2.52"))
+        val artefacts = ArtefactsController(session, Source(), host, scope) { null }.also { it.start() }
+        val work = WorkController(session, Work(), scope).also { it.start() }
+        setContent { AmbulandoTheme(dark = false) { ArtefactsPage(work, artefacts, FocusRegions()) } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("artefact-row-a-html").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Field notes").assertExists()
+        onNodeWithTag("artefacts-new").assertIsNotEnabled()
+        // Nothing is opening yet: no row says so (a document has no file to open).
+        assertTrue(onAllNodesWithText("Opening…").fetchSemanticsNodes().isEmpty())
+        waitUntil(timeoutMillis = 5_000) { artefacts.state.value.viewer is ViewerAvailability.Available }
+        onNodeWithTag("artefact-row-a-html").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("artefact-window").fetchSemanticsNodes().size == 1 }
+        assertEquals(1, host.listeners.size)
+        // A document has no Linux viewer: clicking it opens nothing.
+        onNodeWithTag("artefact-row-a-doc").performClick()
+        waitForIdle()
+        assertEquals(1, host.listeners.size)
+    }
+
+    @Test fun artefactsPageNeverOpensWhenTheViewerIsUnavailable() = runComposeUiTest {
+        val host = Host(ArtefactHostAvailability.Unavailable("bubblewrap is not installed, so web content cannot be sandboxed.", "Install it with: sudo apt-get install -y bubblewrap"))
+        val artefacts = ArtefactsController(session, Source(), host, scope) { null }.also { it.start() }
+        val work = WorkController(session, Work(), scope).also { it.start() }
+        setContent { AmbulandoTheme(dark = false) { ArtefactsPage(work, artefacts, FocusRegions()) } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("artefacts-viewer-unavailable").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Install it with: sudo apt-get install -y bubblewrap", substring = true).assertExists()
+        onNodeWithTag("artefact-row-a-html").performClick()
+        waitForIdle()
+        assertTrue(host.listeners.isEmpty())
     }
 }

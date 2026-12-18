@@ -127,21 +127,45 @@ Remaining differences after build 7:
 
 - Linux reads no briefings, goals, pins, tasks, routines, reminders, personal Inbox, Chief of Staff, notes or topics. Their pages and cards say so.
 - Reactions, composer tools, attachments, voice and the mention picker are shown but disabled.
-- Tasks, Files and Context remain "Not available on Linux yet" pages (the Mac shows tables). Artefacts is the Linux list with the sandboxed viewer, not the Mac table.
+- Tasks, Files and Context remain "Not available on Linux yet" pages (the Mac shows tables). Artefacts is the Linux list with the sandboxed viewer, not the Mac table. (Tasks, Artefacts and Files are Mac tables since build 8.)
 - Connect has no connection code, QR or "Found for your account".
 - Conversation tabs remain a Linux addition; the strip appears once a second conversation is open.
 - The per-scope `+` is disabled; there is no channel management.
 - Settings is a modal over the app (the Mac uses a separate window). The page behind stays as it was.
 - The Deck greeting uses the member's own label, as the Mac does; the shared sample data names the viewer "You", so fixture renders read "Good afternoon, You".
 
+## Mac surfaces (build 8)
+
+Build 8 replaces the remaining placeholder pages with the Mac layouts, read against `native-ip` `ddae0d4` and the reference captures from `695be18`. Sources: `AmbTable` and `ChannelBarLayout` (table metrics, column fitting and toolbar wrapping), `TasksView`, `DocsViews`, `FilesView`, `PersonalInboxView`, `GoalsOverview`, `MacRoutines`, `ToolboxView`, `AgentsView.macPage`, `MacAgentsColumns`, `MacUnifiedAgentList` and `UnifiedInProgressSection`. Tasks, artefacts and files are read from the local store over the Android `core` readers, and refreshed through its existing `refreshTasks`, `refreshDocs` and `refreshFiles` (NStack record routes the Mac and Android already use; no new contract). Records whose access was removed, archived records and records in channels the account cannot see are left out. Status: tested locally through offscreen Compose tests and captures at 1280 × 820, 900 × 820 and 760 × 820 in light and dark, and at 130 % and 175 % text, using the in-process sample NStack and a throwaway identity.
+
+| Mac surface | Linux build 8 | Status |
+| --- | --- | --- |
+| Tasks table: search (at most 260), Sort and Group menus, List/Board, "New task"; labels row; status groups with ring, count and collapse; rows with checkbox, status, assignee, size dot, channel, updated and `•••`; columns dropped in the Mac order as space runs out | Same metrics and drop order, over the workspace's local tasks. Search, sort (Updated, Size, Title), grouping (Status, Size, Assignee, Channel, None), collapse and the read-only board work | Done (local tests). *Gap:* New task, selection, task detail, state changes and the group `+` are disabled with the reason |
+| Artefacts table: search, Type, Sort and Group menus, "New artefact"; Title, Type, Channel, Updated | Same, listing documents and artefact files (HTML, whiteboard, System Flow by the shared `ArtefactType` rules). An HTML row opens the verified revision in the sandboxed viewer window when the viewer is available; the viewer notices stay above the table | Done (local tests). *Gap:* documents, whiteboards and System Flows do not open on Linux; New artefact is disabled |
+| Files table: Sort and Group (Channel, Kind, None), "Upload file"; channel groups, folders that open in place, file badge, kind, size, channel, updated | Same, over local files and folders | Done (local tests). *Gap:* upload, preview and download are disabled |
+| Inbox page: "Inbox", Active / Processed, refresh, "+ Capture", the tray | Same header and controls, disabled; a status strip and an empty state say the Inbox is not read on Linux | Done (local tests). *Gap:* the personal Inbox is not on Linux |
+| Goals page: "Goals", "New goal", Cards / Table / Split / Tree | Same frame, controls disabled, and an empty state saying goals are not on Linux | Done (local tests). *Gap:* goals |
+| Routines page: "Routines", Refresh, Overview / All Routines / Schedule / Recent Runs / Functions / Devices | Same frame, page buttons disabled, and an empty state | Done (local tests). *Gap:* routines |
+| Manage apps (`ToolboxView`): Workspace apps, File apps, Built-in apps (Workspace Report, Daily Metrics), Workspace napplets, WApps and the WApps footnote | Same grouped sections; built-in apps disabled; each list says it is not listed on Linux | Done (local tests). *Gap:* apps |
+| Agents: header (title, Show, Find agent, settings, +), roster column 220 (180–268) with a bordered card list and All activity, detail pane | Same layout. The roster lists the agents the verified Autopilot reports; Show and Find agent filter them (Mine is the agents that accept instructions from you; This device is empty because Linux runs no agents). Selecting an agent shows its details. The settings button and the default detail show the Autopilot connection choice and verified status | Done (local tests). *Deliberate difference:* with nothing selected the detail shows the Autopilot (the Mac shows workspace activity, which Linux does not read). *Gap:* creating agents and All activity are disabled |
+| Deck: "R" monogram when no briefing is saved; In progress with count, up to five tasks and View all | Same. In progress lists the workspace's local in-progress tasks, newest first; View all opens Tasks | Done (local tests). *Gap:* goals and pins |
+| Sidebar overflow | Scrolls with a thin scroll indicator when expanded scopes or larger text overflow it; text inside avatars and monograms is sized from the shape so larger text never spills out | Done (local tests) |
+
+Remaining differences after build 8:
+
+- The Deck filter chip still reads "Chats": Latest updates lists conversations only.
+- Linux reads no briefings, goals, pins, routines, reminders, personal Inbox, Chief of Staff, notes, topics or apps.
+- Tasks, artefacts and files are read-only on Linux: no creation, editing, upload, download or detail views.
+- Context remains a "Not available on Linux yet" page.
+
 ## Workflows after M1 (M2 and later)
 
 | Mac capability | Status |
 | --- | --- |
-| Deck: Daily Briefing, Latest updates (All/Unread/Mine, filters, search), Goals, Pinned, In progress, Canvases | Layout and Latest updates for conversations done in build 7 (local tests). Briefing, goals, pins, in progress, canvases and task/doc/file updates not started |
-| Tasks list and board, detail, state, comments, Reminders | Not started |
-| Artefacts: rich document reader and editor, comments, versions and export; thread artefact tabs | Not started (HTML artefacts open read-only since M1C) |
-| Files: folders, preview, upload and download, transfers | Not started |
+| Deck: Daily Briefing, Latest updates (All/Unread/Mine, filters, search), Goals, Pinned, In progress, Canvases | Layout and Latest updates for conversations done in build 7, In progress from local tasks in build 8 (local tests). Briefing, goals, pins, canvases and task/doc/file updates not started |
+| Tasks list and board, detail, state, comments, Reminders | List and board read-only since build 8 (local tests). Detail, state changes, comments and reminders not started |
+| Artefacts: rich document reader and editor, comments, versions and export; thread artefact tabs | Mac table since build 8; HTML artefacts open read-only since M1C. Reader, editor, comments and versions not started |
+| Files: folders, preview, upload and download, transfers | Table with folders since build 8 (local tests). Preview, upload, download and transfers not started |
 | Context outline | Not started |
 | Canvases and Excalidraw boards in their own windows | Not started |
 | Search (⌘F), notifications (⇧⌘N), personal inbox, chief of staff, routines | Not started |
