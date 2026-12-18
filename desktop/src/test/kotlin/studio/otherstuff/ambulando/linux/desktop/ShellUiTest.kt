@@ -152,10 +152,11 @@ class ShellUiTest {
         onNodeWithTag("screen-title").assertTextEquals("Agents")
         onNodeWithTag("sidebar-workspace-menu").performClick()
         onNodeWithTag("sidebar-settings").performClick()
-        // Settings opens on its first pane, as the Mac's settings window does.
-        onNodeWithTag("screen-title").assertTextEquals("Appearance")
-        onNodeWithTag("settings-pane-keyboard").performClick()
-        onNodeWithTag("screen-title").assertTextEquals("Keyboard")
+        // Settings opens on its first page, Profile, as the Mac's settings window does.
+        onNodeWithTag("screen-title").assertTextEquals("Profile")
+        onNodeWithTag("settings-pane-navigation").performClick()
+        onNodeWithTag("screen-title").assertTextEquals("Navigation")
+        onNodeWithText("Keyboard shortcuts").assertExists()
     }
 
     @Test
@@ -200,6 +201,8 @@ class ShellUiTest {
         val controller = controller()
         show(controller)
         ctrl(Key.Comma)
+        onNodeWithTag("screen-title").assertTextEquals("Profile")
+        onNodeWithTag("settings-pane-appearance").performClick()
         onNodeWithTag("screen-title").assertTextEquals("Appearance")
         onNodeWithTag("system-scheme").assertTextEquals("System is currently Dark.")
         onNodeWithTag("theme-light").performClick()

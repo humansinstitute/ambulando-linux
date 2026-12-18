@@ -20,6 +20,9 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toAwtImage
 import javax.imageio.ImageIO
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performKeyInput
@@ -52,6 +55,8 @@ import studio.otherstuff.ambulando.linux.core.PaneSizing
 import studio.otherstuff.ambulando.linux.core.PreferencesLoad
 import studio.otherstuff.ambulando.linux.core.PreferencesStore
 import studio.otherstuff.ambulando.linux.core.UiPreferences
+import studio.otherstuff.ambulando.linux.core.ShellCommand
+import studio.otherstuff.ambulando.linux.core.ThemePreference
 import studio.otherstuff.ambulando.linux.core.session.ConnectView
 import studio.otherstuff.ambulando.linux.core.session.IdentityView
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
@@ -461,5 +466,90 @@ class WorkspaceUiTest {
         onNodeWithTag("thread-panel-close").performClick()
         waitForTag("tab-${SampleIds.DESIGN}")
         waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithText("Live after unlock, behind the thread", substring = true).assertExists() }.isSuccess }
+    }
+
+    @Test
+    fun settingsHasEveryMacPageWithWorkingAndHonestlyDisabledControlsAndLockedSettingsIsTheUnlockSheet() = runDesktopComposeUiTest(width = 1280, height = 820) {
+        signedInAtGeneral()
+        val controller = controller(UiPreferences(lastRoute = "home"))
+        show(controller, 1280.dp)
+        waitForTag("sidebar")
+        keys("sidebar", listOf(Key.CtrlLeft), key = Key.Comma)
+        waitForTag("settings")
+        // Profile first, with the name the workspace knows and where it comes from.
+        onNodeWithTag("screen-title").assertTextEquals("Profile")
+        onNodeWithTag("profile-header").assertExists()
+        onNodeWithTag("profile-source", useUnmergedTree = true).assertExists()
+        onNodeWithTag("settings-profiles-toggle").assertIsNotEnabled()
+        screenshot("b8-settings-profile-light-1280")
+        // The Mac's 13 pages, in its order and groups.
+        val pages = SettingsPage.entries
+        assertEquals(
+            listOf("Profile", "Appearance", "Notifications", "Navigation", "Documents", "Identity", "Usage & Billing",
+                "Manage Workspace", "Attention", "Agents", "Connection", "Advanced", "About"),
+            pages.map { it.title },
+        )
+        pages.forEach { page ->
+            onNodeWithTag("settings-pane-${page.key}").performClick()
+            onNodeWithTag("screen-title").assertTextEquals(page.title)
+            onNodeWithTag("settings-page-${page.key}").assertExists()
+            screenshot("b8-settings-${page.key}-light-1280")
+        }
+        // Working controls back real functions; unsupported ones are disabled.
+        onNodeWithTag("settings-pane-connection").performClick()
+        onNodeWithText(SampleHosts.ORIGIN).assertExists()
+        onNodeWithTag("settings-refresh").assertIsEnabled()
+        onNodeWithTag("settings-pane-attention").performClick()
+        onNodeWithTag("settings-attentionTypes-chat").assertIsNotEnabled()
+        onNodeWithTag("settings-pane-identity").performClick()
+        onNodeWithTag("settings-lock").assertIsEnabled()
+        // Search narrows the index; Enter opens the first match.
+        onNodeWithTag("settings-search").performTextInput("billing")
+        onNodeWithTag("settings-pane-usage").assertExists()
+        onNodeWithTag("settings-pane-profile").assertDoesNotExist()
+        onNodeWithTag("screen-title").assertTextEquals("Usage & Billing")
+        onNodeWithTag("settings-search").performTextInput("zzzz")
+        onNodeWithTag("settings-no-match").assertExists()
+        onNodeWithTag("window-close").performClick()
+        waitForNoTag("settings")
+
+        // Dark, at the Mac reference's matched size.
+        controller.dispatch(ShellCommand.SetTheme(ThemePreference.Dark))
+        keys("sidebar", listOf(Key.CtrlLeft), key = Key.Comma)
+        waitForTag("settings")
+        screenshot("b8-settings-profile-dark-1280")
+        onNodeWithTag("settings-pane-appearance").performClick()
+        screenshot("b8-settings-appearance-dark-1280")
+        onNodeWithTag("settings-pane-identity").performClick()
+        // Lock now closes Settings and shows the lock screen alone.
+        onNodeWithTag("settings-lock").performClick()
+        waitForTag("locked-shell")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.identity is IdentityView.Locked }
+        onNodeWithTag("unlock-sheet").assertDoesNotExist()
+        controller.dispatch(ShellCommand.SetTheme(ThemePreference.Light))
+        waitForIdle()
+        screenshot("b8-locked-before-sheet-light-1280")
+        // Settings asked for while locked is the Mac's unlock sheet; nothing of a workspace is behind it.
+        keys("unlock-pin", listOf(Key.CtrlLeft), key = Key.Comma)
+        waitForTag("unlock-sheet")
+        onNodeWithTag("unlock-sheet-title").assertTextEquals("Unlock to sync")
+        onNodeWithTag("unlock-sheet-submit").assertIsNotEnabled()
+        listOf("sidebar", "strip", "settings").forEach { onNodeWithTag(it).assertDoesNotExist() }
+        screenshot("b8-unlock-sheet-light-1280")
+        // Close returns to the lock screen; asking again and unlocking opens Settings.
+        onNodeWithTag("unlock-sheet-close").performClick()
+        waitForNoTag("unlock-sheet")
+        keys("unlock-pin", listOf(Key.CtrlLeft), key = Key.Comma)
+        waitForIdle()
+        waitForTag("unlock-sheet")
+        onNodeWithTag("unlock-sheet-pin").performTextInput("0000")
+        onNodeWithTag("unlock-sheet-submit").performClick()
+        waitForTag("unlock-sheet-notice")
+        screenshot("b8-unlock-sheet-wrong-pin-light-1280")
+        onNodeWithTag("unlock-sheet-pin").performTextInput("4826")
+        onNodeWithTag("unlock-sheet-submit").performClick()
+        waitForTag("settings")
+        onNodeWithTag("unlock-sheet").assertDoesNotExist()
+        onNodeWithTag("screen-title").assertTextEquals("Profile")
     }
 }

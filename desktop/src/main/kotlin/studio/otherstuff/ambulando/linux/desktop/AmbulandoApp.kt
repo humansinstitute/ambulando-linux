@@ -136,7 +136,11 @@ fun AmbulandoApp(controller: AppController, focus: FocusRegions) {
                 when {
                     // Mac RootView: an existing identity that is locked or unreadable gets a full-screen screen of its
                     // own, never the workspace shell. Nothing from a workspace is shown or reachable behind it.
-                    account != null && identity is IdentityView.Locked -> LockedShell { UnlockScreen(identity, session, account, focus) }
+                    account != null && identity is IdentityView.Locked -> {
+                        LockedShell { UnlockScreen(identity, session, account, focus, sheetOpen = state.route == Route.Settings) }
+                        // Settings asked for while locked (Ctrl+,): the Mac's unlock sheet; Settings opens once unlocked.
+                        if (state.route == Route.Settings) UnlockSheet(identity, session, account) { controller.dispatch(ShellCommand.Back) }
+                    }
                     account != null && identity is IdentityView.Unavailable -> LockedShell { IdentityUnavailableScreen(identity, session, account, focus) }
                     account != null && identity == IdentityView.Loading -> LockedShell { StartingScreen() }
                     // No identity yet, or one with no workspace open: the Mac's import and connect screens, alone in
@@ -302,7 +306,7 @@ private fun Shell(state: ShellState, controller: AppController, focus: FocusRegi
         }
         val windowClose = remember { FocusRequester() }
         when (modalRoute) {
-            Route.Settings -> ModalCard(false, { controller.dispatch(ShellCommand.Back) }, "settings-window", "Settings", first = windowClose, maxWidth = 980.dp, maxHeight = 690.dp) {
+            Route.Settings -> ModalCard(false, { controller.dispatch(ShellCommand.Back) }, "settings-window", "Settings", first = windowClose, maxWidth = 980.dp, maxHeight = 742.dp) {
                 SettingsWindowHeader("Settings", windowClose) { controller.dispatch(ShellCommand.Back) }
                 Box(Modifier.weight(1f).fillMaxWidth().testTag("content").semantics { paneTitle = "Settings" }) { SettingsScreen(state, controller, focus) }
             }

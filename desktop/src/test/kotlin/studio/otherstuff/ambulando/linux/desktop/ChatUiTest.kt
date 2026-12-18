@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -161,6 +162,9 @@ class ChatUiTest {
 
         // Then the NStack address; the account belongs to two workspaces there.
         waitForTag("connect-address")
+        // Mac AddWorkspaceView: Paste from clipboard works; Choose QR image is shown disabled with its reason.
+        onNodeWithTag("connect-paste").assertExists()
+        onNodeWithTag("connect-qr").assertIsNotEnabled()
         onNodeWithTag("connect-address").performTextInput(SampleHosts.ORIGIN)
         onNodeWithTag("connect-continue").performClick()
         waitForTag("open-workspace-${SampleIds.STUDIO}")

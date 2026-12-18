@@ -1,5 +1,7 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +33,7 @@ import studio.otherstuff.ambulando.linux.core.session.KeyringView
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
 import studio.otherstuff.ambulando.linux.core.session.SessionState
 import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 
 /*
@@ -112,11 +116,12 @@ fun ImportIdentityScreen(state: SessionState, session: LinuxSession, focus: Focu
  * wrong PIN says so and keeps the field ready for another try. Nothing of the workspace is shown behind it.
  */
 @Composable
-fun UnlockScreen(identity: IdentityView.Locked, state: SessionState, session: LinuxSession, focus: FocusRegions) {
+fun UnlockScreen(identity: IdentityView.Locked, state: SessionState, session: LinuxSession, focus: FocusRegions, sheetOpen: Boolean = false) {
     var pin by remember { mutableStateOf("") }
     val colors = LocalAmbColors.current
     val field = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+    // Focused on appear, and again when the unlock sheet over it closes, so typing and shortcuts reach the window.
+    LaunchedEffect(sheetOpen) { if (!sheetOpen) runCatching { field.requestFocus() } }
     val unlock = { if (!state.working && pin.length >= 4) { session.unlock(pin); pin = "" } }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -194,11 +199,27 @@ fun AddWorkspaceScreen(state: SessionState, session: LinuxSession, focus: FocusR
                         Muted("Enter the address of your NStack. Your account must already have access to a workspace there.")
                         val go = { if (!state.working && address.isNotBlank()) session.connect(address) }
                         AmbTextField(address, { address = it.trim() }, "https://your-nstack.example", Modifier.fillMaxWidth().testTag("connect-address"), onSubmit = go, minHeight = FORM_FIELD_HEIGHT, well = true)
+                        // Mac `AddWorkspaceView`: bordered "Paste from clipboard" and "Choose QR image…" under the field.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AmbButton(
+                                "Paste from clipboard", { pastedText()?.let { address = it.trim() } }, Modifier.testTag("connect-paste"),
+                                compact = true, enabled = !state.working,
+                            )
+                            UnavailableControl("Choose QR image…", QR_NOT_ON_LINUX, "connect-qr") {
+                                Text(
+                                    "Choose QR image…",
+                                    Modifier.background(LocalAmbColors.current.muted, RoundedCornerShape(AmbMetrics.radiusControl))
+                                        .border(1.dp, LocalAmbColors.current.borderStrong.copy(alpha = DISABLED_ALPHA), RoundedCornerShape(AmbMetrics.radiusControl))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    color = LocalAmbColors.current.foreground.copy(alpha = DISABLED_ALPHA), fontSize = AmbType.callout, fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                         (state.connect as? ConnectView.Failed)?.let { failed ->
                             NoticeBox("Could not connect to ${LinuxSession.serverName(failed.origin)}: ${failed.message}", NoticeTone.Warning, Modifier.testTag("connect-failed"))
                         }
                         AmbButton("Continue", go, Modifier.testTag("connect-continue"), kind = AmbButtonKind.Primary, enabled = !state.working && address.isNotBlank(), fill = true, large = true)
-                        Muted("Connection codes, QR images and FIPS routes are not supported on Linux yet.")
+                        Muted("Connection codes, QR images and FIPS routes are not supported on Linux yet; enter the address.")
                     }
                 }
             }
@@ -242,3 +263,10 @@ private fun WorkspaceChoices(state: SessionState, session: LinuxSession, connect
 internal fun copyText(text: String) {
     runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
 }
+
+/** Plain text on the desktop clipboard, or null when there is none or it cannot be read. */
+internal fun pastedText(): String? = runCatching {
+    Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
+}.getOrNull()?.takeIf { it.isNotBlank() }
+
+private const val QR_NOT_ON_LINUX = "Reading a connection QR image is not available on Linux yet. Enter the NStack address instead."
