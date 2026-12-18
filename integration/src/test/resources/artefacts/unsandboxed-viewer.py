@@ -16,4 +16,5 @@ spec = importlib.util.spec_from_file_location("artefact_host_under_test", sys.ar
 host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 host.UNSAFE_ENV_PREFIXES = ("AMBULANDO_TEST_NEVER_SET_",)  # let the dangerous variable through to WebKit
+host.sandbox_can_start = lambda: True  # skip the up-front bubblewrap probe so the run-time check is what refuses
 sys.exit(host.main([]))

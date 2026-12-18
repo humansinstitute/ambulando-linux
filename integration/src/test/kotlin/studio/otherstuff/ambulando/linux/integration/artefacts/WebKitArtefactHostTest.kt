@@ -164,6 +164,13 @@ class WebKitArtefactHostTest {
         val bwrap = WebKitArtefactHost.interpretCheck("""{"ok":false,"problem":"bwrap"}""", "Install it with: x")
         assertIs<ArtefactHostAvailability.Unavailable>(bwrap)
         assertEquals("Install it with: x", bwrap.advice)
+        // Ubuntu 24.04's AppArmor user-namespace restriction: bubblewrap is installed but cannot build the sandbox.
+        val blocked = WebKitArtefactHost.interpretCheck(
+            """{"ok":false,"bwrap":true,"sandbox":"bwrap: setting up uid map: Permission denied","problem":"sandbox"}""", "Install it with: x",
+        )
+        assertIs<ArtefactHostAvailability.Unavailable>(blocked)
+        assertTrue(blocked.reason.contains("sandbox"))
+        assertTrue(blocked.advice!!.contains("AppArmor"), "installing packages would not help, so the advice must say why")
         assertIs<ArtefactHostAvailability.Unavailable>(WebKitArtefactHost.interpretCheck("Traceback (most recent call last):", null))
         assertIs<ArtefactHostAvailability.Unavailable>(WebKitArtefactHost.interpretCheck("""{"ok":"yes"}""", null))
         assertTrue(WebKitArtefactHost.installAdvice(TargetKind.Omarchy)!!.contains("webkitgtk-6.0"))

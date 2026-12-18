@@ -199,6 +199,10 @@ class WebKitArtefactHost(
             return when (s("problem")) {
                 "webkit" -> ArtefactHostAvailability.Unavailable("WebKitGTK 6.0 for Python is not installed.", advice)
                 "bwrap" -> ArtefactHostAvailability.Unavailable("bubblewrap is not installed, so web content cannot be sandboxed.", advice)
+                "sandbox" -> ArtefactHostAvailability.Unavailable(
+                    "This system does not let bubblewrap create the web content sandbox, so artefacts stay closed.",
+                    SANDBOX_BLOCKED_ADVICE,
+                )
                 "environment" -> ArtefactHostAvailability.Unavailable("The environment would weaken the web content sandbox.", null)
                 "display" -> ArtefactHostAvailability.Unavailable("No graphical session was found for the viewer window.", null)
                 else -> ArtefactHostAvailability.Unavailable("The artefact viewer cannot run here.", advice)
@@ -211,6 +215,10 @@ class WebKitArtefactHost(
             studio.otherstuff.ambulando.linux.core.TargetKind.Ubuntu -> "Install it with: sudo apt-get install -y $UBUNTU_PACKAGES"
             else -> null
         }
+
+        /** Shown when the system blocks the sandbox (for example Ubuntu 24.04's AppArmor user-namespace restriction). */
+        const val SANDBOX_BLOCKED_ADVICE =
+            "On Ubuntu 24.04 and later, AppArmor blocks the unprivileged user namespaces the sandbox needs. Ambulando does not change that policy for you; see the artefact viewer section of packaging/linux/README.md."
 
         const val OMARCHY_PACKAGES = "webkitgtk-6.0 python-gobject bubblewrap xdg-dbus-proxy"
         const val UBUNTU_PACKAGES = "gir1.2-webkit-6.0 gir1.2-gtk-4.0 python3-gi bubblewrap xdg-dbus-proxy"

@@ -53,6 +53,8 @@ Other runtime dependencies come from the desktop: an X11 display, or XWayland un
 
 Since build 4 the app opens HTML artefacts in a separate viewer process: the system `python3` with PyGObject, GTK 4 and WebKitGTK 6.0, with WebKit's bubblewrap sandbox for the web content (packages above). The viewer is the only non-Compose window and renders only an artefact's own HTML. If any of these is missing, or no display is reachable, the viewer refuses to start and Artefacts says what to install; `install.sh` warns when bubblewrap or the WebKitGTK 6.0 bindings are missing. The viewer runs natively on Wayland, or on X11.
 
+Before showing content, the viewer checks that bubblewrap can actually create its sandbox. Ubuntu 24.04 and later restrict unprivileged user namespaces through AppArmor (`kernel.apparmor_restrict_unprivileged_userns`), which can stop the sandbox from starting. In that case the viewer refuses to open, and Artefacts reports that the sandbox is blocked. Ambulando never changes that policy and never shows content without the sandbox. Whether to allow user namespaces for bubblewrap or WebKitGTK, for example with an AppArmor profile from the distribution, is the machine owner's decision.
+
 Native Wayland is not supported yet for the main window; the app runs through XWayland. Notifications and URL handling are not used yet (see Diagnostics in the app).
 
 ## Verification status

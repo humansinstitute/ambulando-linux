@@ -137,6 +137,26 @@ def load_gi():
     return Gio, GLib, Gtk, WebKit
 
 
+def sandbox_can_start():
+    """True if bubblewrap can create the namespaces WebKit's web process sandbox needs; otherwise bubblewrap's reason.
+
+    Some systems block this by policy, for example Ubuntu 24.04, whose AppArmor setting
+    kernel.apparmor_restrict_unprivileged_userns denies unprivileged user namespaces to programs without a profile.
+    WebKit then cannot start a web process at all, so the viewer must report itself unavailable.
+    """
+    import subprocess
+    command = [shutil.which("bwrap"), "--unshare-user-try", "--unshare-pid", "--unshare-net", "--unshare-uts",
+               "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "true"]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                timeout=10, close_fds=True)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)[:300]
+    if result.returncode == 0:
+        return True
+    return (result.stderr.decode("utf-8", "replace").strip() or f"bwrap exited with {result.returncode}")[:300]
+
+
 def check():
     """--check: can the viewer run here? Prints one JSON object; exit 0 when it can."""
     report = {"ok": False}
@@ -153,8 +173,12 @@ def check():
     report["dbus_proxy"] = shutil.which("xdg-dbus-proxy") is not None
     report["display"] = bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
     report["unsafe_env"] = unsafe_environment()
+    report["sandbox"] = sandbox_can_start() if report["bwrap"] else None
     if not report["bwrap"]:
         report["problem"] = "bwrap"
+    elif report["sandbox"] is not True:
+        report["problem"] = "sandbox"
+        report["detail"] = report["sandbox"]
     elif report["unsafe_env"]:
         report["problem"] = "environment"
     elif not report["display"]:
@@ -455,6 +479,9 @@ def main(argv):
     spec = read_spec()
     if shutil.which("bwrap") is None:
         fail("bubblewrap (bwrap) is not installed; the web content sandbox cannot start")
+    sandbox = sandbox_can_start()
+    if sandbox is not True:
+        fail(f"the web content sandbox cannot start on this system: {sandbox}"[:300])
     try:
         modules = load_gi()
     except (ImportError, ValueError) as e:

@@ -131,9 +131,12 @@ class WebKitArtefactHostLiveTest {
         pb.environment().putAll(WebKitArtefactHost(helper, python, null).childEnvironment())
         pb.environment()["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
         val p = pb.start()
-        p.outputStream.use { it.write((ArtefactHostPolicy.hostSpec("Unsandboxed", probeHtml()).toString() + "\n").toByteArray()) }
+        // Keep stdin open, as the app does: closing it would end the viewer before the check runs.
+        p.outputStream.write((ArtefactHostPolicy.hostSpec("Unsandboxed", probeHtml()).toString() + "\n").toByteArray())
+        p.outputStream.flush()
         val out = p.inputStream.bufferedReader().readText()
         assertTrue(p.waitFor(60, TimeUnit.SECONDS), "viewer did not stop")
+        runCatching { p.outputStream.close() }
         Thread.sleep(1_500)
         println("live-unsandboxed " + out.lines().filter { it.isNotBlank() }.joinToString(" | "))
         val events = out.lines().mapNotNull { ArtefactHostEvent.parse(it) }
