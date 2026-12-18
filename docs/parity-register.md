@@ -10,9 +10,9 @@ This register lists what the Mac app does and where each capability stands on Li
 
 | Mac capability | Linux surface | Milestone | Status |
 | --- | --- | --- | --- |
-| Sections Deck, Chat, Tasks, Artefacts, Files, Agents, Context, in that order (`AppMode`) | Navigation strip with the same titles and order | M1A | Done (local tests) |
-| Agents and Context hidden by default; Chat can be hidden (Settings) | Settings › Sections, the same defaults | M1A | Done (local tests) |
-| Apps in the sidebar, not the strip (Mac source build 202) | Sidebar item "Apps" | M1A | Shell only |
+| Sections Deck, Chat, Tasks, Artefacts, Files, Agents, Context, in that order (`AppMode`) | Underlined section tabs under the location bar: Deck, Chat, Tasks, Artefacts, Files, Context. Since build 6 Agents, like Apps, is a sidebar destination (Mac `MacSidebar`) | M1A, build 6 | Done (local tests) |
+| Context hidden by default; Chat can be hidden (Settings) | Settings › Navigation, the same defaults. Agents is always reachable from the sidebar | M1A, build 6 | Done (local tests) |
+| Apps in the sidebar, not the strip (Mac source build 202) | Sidebar item "Apps" with its icon | M1A | Shell only |
 | Strip begins with the sidebar toggle, then Home (Mac source build 118) | Same order | M1A | Done (local tests) |
 | Go menu: ⌘1…⌘n opens the numbered visible section | Ctrl+1…Ctrl+9 | M1A | Done (local tests) |
 | ⌘[ Back | Ctrl+[ and Alt+Left; bounded history that skips hidden sections | M1A | Done (local tests) |
@@ -22,7 +22,7 @@ This register lists what the Mac app does and where each capability stands on Li
 | ⌘, Settings (separate window on Mac) | Ctrl+, opens Settings in the main window | M1A | Done (local tests). *Deliberate difference:* one window suits tiling compositors. |
 | Appearance System / Light / Dark | Settings › Appearance; System reads the XDG portal colour scheme | M1A | Done (local tests); portal reading not yet checked on a target |
 | `Amb` colour tokens, light and dark | `Theme.kt` uses the same values | M1A | Done (local tests) |
-| Section icons beside titles (SF Symbols) | Text-only strip | Later | Not started. *Gap:* needs a Linux icon set. |
+| Section and control icons (SF Symbols) | Material Symbols (outlined), the set Android uses, from `material-icons-extended` | Build 6 | Done (local tests) |
 | Search (⌘F) | Ctrl+K palette searches tabs, channels and commands by name only | M2 | Partial. *Gap:* no message, task, document or file search |
 | Settings › diagnostics with a Workspace state block (Mac source build 118) | Diagnostics screen (Ctrl+Shift+D): build, platform, session, XDG paths, integration states, keyring, identity state and NStack connection counts, copyable report with the home folder shown as `~` | M1A, M1B | Done (local tests) |
 | Keyboard reachability and labels | Tab order, visible focus ring, F6 cycles strip/sidebar/content, labelled controls | M1A | Done (local tests) |
@@ -82,6 +82,29 @@ Status as of build 5 (local, provisional). "Done (local tests)" means offscreen 
 | Window restoration | Per-account, per-workspace tabs and panel thread restored from the workspace's own partition (IDs only, validated, bounded); pane widths from preferences. Window size and position are left to the compositor | M2 | Done (local tests) for tabs and panes. *Gap:* window geometry not saved |
 | Tiling-friendly layout | Pane plan by window width: inline sidebar and panel beside the conversation at half a 1920 px screen; panel over the conversation when the conversation would fall under 360 dp; compact overlay sidebar | M2 | Done (local tests at 480, 960, 1200, 1400 and 1500 px) |
 | Separate document, canvas, browser and chat windows | None | Later | Not started. *Gap:* multi-window needs one session owner shared by several windows; not designed |
+
+## Mac visual parity (build 6)
+
+Build 6 makes Linux look like the current Mac app, reading `native-ip` at `c70598d`. Its sources are `AmbulandoTheme.swift`, `RootView`, `LockScreen`, `ImportIdentityView`, `ConnectView`, `MacWorkspaceShell`, `MacSidebar`, the composer, the message rows and the Mac settings window. Android `core` supplies the shared fonts and icons. Status: tested locally through offscreen Compose captures of every state below, at 1440 × 900 (light and dark) and 900 × 820, using the in-process sample NStack and a throwaway identity.
+
+| Mac surface | Linux build 6 | Status |
+| --- | --- | --- |
+| Type: Geist and Geist Mono at the Mac sizes (26/22/17/15/13/12/11/10) | Same OFL fonts, bundled; the same scale in `AmbType` | Done (local tests) |
+| Signed out and connect (`ImportIdentityView`, `ConnectView`): a centred 620 pt column with no workspace shell | Onboarding column, 620 dp, with the passage mark and motto, a panel form and a Settings, Diagnostics and build footer. No sidebar or tabs before a workspace opens | Done (local tests) |
+| Lock (`LockScreen`): mark, title, short npub, centred PIN | Same layout; Enter unlocks; wrong PIN shown in an error notice | Done (local tests) |
+| Shell: full-height card sidebar and a two-line header (location bar 38 pt with sidebar toggle, workspace avatar as Home, breadcrumb, refresh; then underlined section tabs) | Same structure and metrics | Done (local tests) |
+| Sidebar: Home, Apps, Agents rows (24 pt icon, 36 pt rows), Unread & Active, Scopes accordion (closed at start), DMs, workspace footer card with a switcher | Same order and states. Settings, Diagnostics, Lock and the build number are in the workspace footer menu | Done (local tests) |
+| Chat: monogram avatars, day separators, own messages in an accent bubble, composer in a rounded muted field with a round send button | Same | Done (local tests) |
+| Settings window: category list (Personal, Workspace, System) with theme cards and text size | Two-pane Settings in the main window with Appearance, Navigation, Identity, Keyboard and About | Done (local tests) |
+
+Deliberate differences and gaps in build 6:
+
+- Settings opens in the main window rather than its own window, to suit tiling compositors.
+- Home shows workspace status, the conversation to resume and unread channels. It is not the Mac Deck.
+- The Mac's Inbox, Goals, Reminders, Routines, Solo and DM conversation rows have no Linux counterpart yet, so the sidebar omits them rather than showing dead rows.
+- The composer has no attachment, voice or mention controls.
+- Creating a new identity and importing an `ncryptsec` backup are not available.
+- Nothing in build 6 has yet run on Omarchy. Ubuntu results are in the build 6 verification record.
 
 ## Workflows after M1 (M2 and later)
 

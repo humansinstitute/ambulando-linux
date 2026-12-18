@@ -1,4 +1,4 @@
-# Desktop workspace (M2, build 5)
+# Desktop workspace (M2, build 5; restyled in build 6)
 
 In Chat, the open workspace now has conversation tabs. A thread opens in a panel beside its channel. The sidebar and the panel can be resized and collapsed. A command palette (Ctrl+K) reaches every tab, channel, workspace and shell command. Each account keeps the tabs of each workspace separately, and the layout follows the window's width so tiled windows stay usable. Status: source-complete and tested locally (offscreen Compose tests on macOS and in a disposable Ubuntu 24.04 container). It has not run on Omarchy or on a real Ubuntu desktop.
 
