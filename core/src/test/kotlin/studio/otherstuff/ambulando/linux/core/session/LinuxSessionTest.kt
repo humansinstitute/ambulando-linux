@@ -557,7 +557,8 @@ class LinuxSessionTest {
         val studioChannels = s.state.value.navigation.groups.flatMap { it.channels }.map { it.id }.toSet()
 
         s.openWorkspace(lab)
-        val atLab = s.await("Lab in front") { it.activeWorkspaceId == lab && it.navigation.loaded && it.navigation.groups.isNotEmpty() }
+        // Scope groups can arrive before their channels, so wait for a channel rather than racing the navigation load.
+        val atLab = s.await("Lab in front") { it.activeWorkspaceId == lab && it.navigation.loaded && it.navigation.groups.any { g -> g.channels.isNotEmpty() } }
         assertTrue(atLab.tabs.none { it.key.channelId in studioChannels }, "Studio tabs shown in Lab: ${atLab.tabs}")
         assertNull(atLab.panel)
         val labChannel = atLab.navigation.groups.flatMap { it.channels }.first().id
