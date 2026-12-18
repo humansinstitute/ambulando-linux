@@ -6,25 +6,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import studio.otherstuff.ambulando.linux.core.session.ConnectView
 import studio.otherstuff.ambulando.linux.core.session.IdentityView
 import studio.otherstuff.ambulando.linux.core.session.KeyringView
@@ -33,171 +32,190 @@ import studio.otherstuff.ambulando.linux.core.session.SessionState
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
-private val gap = Arrangement.spacedBy(14.dp)
+/*
+ * Identity, lock and connection screens, laid out as the Mac's (`native-ip` `Views/IdentityViews.swift`,
+ * `Views/ConnectView.swift`): the brand header above one card, fields on the muted fill, a full-width primary button.
+ */
+
+private const val MOTTO = "Solvitur ambulando — it is solved by walking."
 
 @Composable
-private fun Muted(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = 13.sp)
+private fun Muted(text: String, modifier: Modifier = Modifier, center: Boolean = false) {
+    Text(
+        text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = AmbType.footnote * 1.2f,
+        textAlign = if (center) TextAlign.Center else TextAlign.Start,
+    )
 }
 
 @Composable
 private fun Body(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = LocalAmbColors.current.foreground, fontSize = 14.sp)
+    Text(text, modifier, color = LocalAmbColors.current.foreground, fontSize = AmbType.body)
 }
 
+/** The session's notice (a failed import, a wrong PIN, a refused connection) in the Mac's error palette. */
 @Composable
 fun Notice(state: SessionState, session: LinuxSession) {
     val notice = state.notice ?: return
-    val colors = LocalAmbColors.current
-    Panel(background = colors.warningBackground) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(notice, Modifier.weight(1f).testTag("session-notice"), color = colors.warning, fontSize = 14.sp)
-            OutlinedButton(onClick = { session.clearNotice() }) { Text("Dismiss") }
-        }
+    NoticeBox(notice, NoticeTone.Error, Modifier.testTag("session-notice-box"), textTag = "session-notice") {
+        AmbButton("Dismiss", { session.clearNotice() }, compact = true)
     }
 }
 
-@Composable
-private fun SecretField(label: String, value: String, onChange: (String) -> Unit, tag: String) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-    )
-}
-
 /**
- * First run: import an existing Nostr key and seal it with a PIN (Mac
- * ImportIdentityView). The key is stored only through the desktop keyring.
+ * First run: import an existing Nostr key and seal it with a PIN (Mac `ImportIdentityView`). The key is stored only
+ * through the desktop keyring. Enter in the last field imports.
  */
 @Composable
 fun ImportIdentityScreen(state: SessionState, session: LinuxSession, focus: FocusRegions) {
     var nsec by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    val colors = LocalAmbColors.current
     val keyringDown = state.keyring as? KeyringView.Unavailable
-    Column(Modifier.widthIn(max = 520.dp), verticalArrangement = gap) {
-        ScreenTitle("Sign in to Ambulando", focus.content, Modifier.testTag("screen-title"))
-        Body("Import your Nostr key. Ambulando seals it with a PIN and keeps it in your desktop keyring (Secret Service). It is never written to a file in the clear.")
-        if (keyringDown != null) {
-            Panel(background = colors.warningBackground) {
-                Text("The desktop keyring is not available", color = colors.warning, fontSize = 15.sp)
-                Spacer(Modifier.height(6.dp))
-                Body(keyringDown.reason)
-                Spacer(Modifier.height(4.dp))
-                Body("Ambulando does not store keys anywhere else. Start GNOME Keyring or another Secret Service provider, then try again.")
+    val ready = !state.working && nsec.isNotBlank() && pin.length >= 4 && confirm.isNotEmpty()
+    val submit = {
+        if (ready) {
+            session.importIdentity(nsec, pin, confirm)
+            nsec = ""; pin = ""; confirm = ""
+        }
+    }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        BrandHeader(MOTTO, Modifier.padding(top = 32.dp))
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScreenTitle("Import your identity", focus.content, Modifier.testTag("screen-title"))
+                Muted("Paste the nsec you use with Ambulando. It is encrypted on this computer with your PIN, kept in your desktop keyring (Secret Service), and never leaves this app.")
+                if (keyringDown != null) {
+                    NoticeBox("The desktop keyring is not available: ${keyringDown.reason} Ambulando does not store keys anywhere else. Start GNOME Keyring or another Secret Service provider, then try again.", NoticeTone.Warning, Modifier.testTag("keyring-unavailable"))
+                }
+                Notice(state, session)
+                AmbTextField(nsec, { nsec = it }, "nsec1…", Modifier.fillMaxWidth().testTag("identity-nsec"), secret = true, monospace = true, focusRequester = first, onSubmit = submit)
+                AmbTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, "PIN (4–12 digits)", Modifier.fillMaxWidth().testTag("identity-pin"), secret = true, numeric = true, onSubmit = submit)
+                AmbTextField(confirm, { confirm = it.filter(Char::isDigit).take(12) }, "Confirm PIN", Modifier.fillMaxWidth().testTag("identity-confirm"), secret = true, numeric = true, onSubmit = submit)
+                AmbButton(
+                    if (state.working) "Importing…" else "Import and encrypt", submit, Modifier.testTag("identity-import"),
+                    kind = AmbButtonKind.Primary, enabled = ready, fill = true,
+                )
+                Muted("Creating a new identity and importing an encrypted backup (ncryptsec) are not available on Linux yet.")
             }
         }
-        Notice(state, session)
-        SecretField("nsec1…", nsec, { nsec = it }, "identity-nsec")
-        SecretField("PIN (4–12 digits)", pin, { pin = it.filter(Char::isDigit).take(12) }, "identity-pin")
-        SecretField("Confirm PIN", confirm, { confirm = it.filter(Char::isDigit).take(12) }, "identity-confirm")
-        Button(
-            onClick = {
-                session.importIdentity(nsec, pin, confirm)
-                nsec = ""; pin = ""; confirm = ""
-            },
-            enabled = !state.working && nsec.isNotBlank() && pin.length >= 4 && confirm.isNotEmpty(),
-            modifier = Modifier.testTag("identity-import"),
-        ) { Text(if (state.working) "Importing…" else "Import") }
-        Muted("Creating a new identity and importing an encrypted backup (ncryptsec) are not available on Linux yet.")
-    }
-}
-
-/** Unlock with the PIN (Mac LockScreen). Cached workspace data stays on this computer while locked. */
-@Composable
-fun UnlockScreen(state: SessionState, session: LinuxSession, focus: FocusRegions) {
-    var pin by remember { mutableStateOf("") }
-    Column(Modifier.widthIn(max = 440.dp), verticalArrangement = gap) {
-        ScreenTitle("Locked", focus.content, Modifier.testTag("screen-title"))
-        Body("Enter your PIN to open your workspaces. Ambulando stays unlocked on this computer until you choose Lock (Ctrl+Shift+L).")
-        Notice(state, session)
-        SecretField("PIN", pin, { pin = it.filter(Char::isDigit).take(12) }, "unlock-pin")
-        Button(
-            onClick = { session.unlock(pin); pin = "" },
-            enabled = !state.working && pin.length >= 4,
-            modifier = Modifier.testTag("unlock-submit"),
-        ) { Text(if (state.working) "Unlocking…" else "Unlock") }
-    }
-}
-
-@Composable
-fun IdentityUnavailableScreen(view: IdentityView.Unavailable, state: SessionState, session: LinuxSession, focus: FocusRegions) {
-    Column(Modifier.widthIn(max = 520.dp), verticalArrangement = gap) {
-        ScreenTitle("Your identity is on this computer", focus.content, Modifier.testTag("screen-title"))
-        Body(view.reason)
-        Body("If your desktop keyring is locked, unlock it and try again. Nothing has been replaced or removed.")
-        Notice(state, session)
-        OutlinedButton(onClick = { session.start() }) { Text("Try again") }
     }
 }
 
 /**
- * Connect an NStack and choose a workspace (Mac AddWorkspaceView). Linux
- * accepts an NStack address; connection codes and QR images are not
- * supported yet.
+ * Full-screen unlock whenever an existing identity is locked (Mac `LockScreen`). The PIN field is focused at once; a
+ * wrong PIN says so and keeps the field ready for another try. Nothing of the workspace is shown behind it.
  */
 @Composable
-fun AddWorkspaceScreen(state: SessionState, session: LinuxSession, focus: FocusRegions) {
+fun UnlockScreen(identity: IdentityView.Locked, state: SessionState, session: LinuxSession, focus: FocusRegions) {
+    var pin by remember { mutableStateOf("") }
+    val colors = LocalAmbColors.current
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+    val unlock = { if (!state.working && pin.length >= 4) { session.unlock(pin); pin = "" } }
+    Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PassageMark(88.dp)
+            Text("Ambulando", color = colors.foreground, fontSize = AmbType.largeTitle, fontWeight = FontWeight.SemiBold)
+            ScreenTitle("Locked", focus.content, Modifier.testTag("screen-title"), size = AmbType.headline)
+            MonoText(LinuxSession.shortNpub(identity.npub), colors.mutedForeground, AmbType.callout, Modifier.testTag("lock-npub"))
+        }
+        Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AmbTextField(
+                pin, { pin = it.filter(Char::isDigit).take(12) }, "PIN", Modifier.fillMaxWidth().testTag("unlock-pin"),
+                secret = true, numeric = true, centered = true, fontSize = AmbType.title3, focusRequester = field, onSubmit = unlock, minHeight = 44.dp,
+            )
+            Notice(state, session)
+            AmbButton(
+                if (state.working) "Unlocking…" else "Unlock", unlock, Modifier.testTag("unlock-submit"),
+                kind = AmbButtonKind.Primary, enabled = !state.working && pin.length >= 4, fill = true,
+            )
+            Muted("Enter your PIN to open your workspaces. Ambulando stays unlocked on this computer until you choose Lock (Ctrl+Shift+L).", center = true)
+        }
+    }
+}
+
+/** The identity is on this computer but cannot be read now (Mac `IdentityUnavailableView`). Nothing is replaced. */
+@Composable
+fun IdentityUnavailableScreen(view: IdentityView.Unavailable, state: SessionState, session: LinuxSession, focus: FocusRegions) {
+    val colors = LocalAmbColors.current
+    Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PassageMark(88.dp)
+            Text("Ambulando", color = colors.foreground, fontSize = AmbType.largeTitle, fontWeight = FontWeight.SemiBold)
+            ScreenTitle("Your identity is on this computer", focus.content, Modifier.testTag("screen-title"), size = AmbType.headline)
+        }
+        Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(view.reason, color = colors.foreground, fontSize = AmbType.callout, textAlign = TextAlign.Center)
+            Notice(state, session)
+            AmbButton("Try again", { session.start() }, Modifier.testTag("identity-retry"), kind = AmbButtonKind.Primary, fill = true)
+            Muted("If your desktop keyring is locked, unlock it and try again. Nothing has been replaced or removed.", center = true)
+        }
+    }
+}
+
+/**
+ * Connect an NStack and choose a workspace (Mac `ConnectView` / `AddWorkspaceView`). With [onboarding] it stands alone
+ * in the window under the brand header, as on the Mac before the first workspace; otherwise it is a page in the shell.
+ * Linux accepts an NStack address; connection codes and QR images are not supported yet.
+ */
+@Composable
+fun AddWorkspaceScreen(state: SessionState, session: LinuxSession, focus: FocusRegions, onboarding: Boolean = false) {
     var address by remember { mutableStateOf("") }
-    Column(Modifier.widthIn(max = 560.dp), verticalArrangement = gap) {
-        ScreenTitle("Add a workspace", focus.content, Modifier.testTag("screen-title"))
-        Notice(state, session)
-        when (val connect = state.connect) {
-            is ConnectView.Checking -> Body("Checking ${LinuxSession.serverName(connect.origin)}…", Modifier.testTag("connect-checking"))
-            is ConnectView.NoWorkspaces -> {
-                Body("You're connected to ${connect.server}, but your account (${LinuxSession.shortNpub(connect.accountNpub)}) isn't in any workspace yet. Ask the NStack admin to add you.", Modifier.testTag("connect-empty"))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { copyText(connect.accountNpub) }, Modifier.testTag("copy-account")) { Text("Copy my account ID") }
-                    OutlinedButton(onClick = { session.checkAgain(connect.connectionId) }, enabled = !state.working, modifier = Modifier.testTag("check-again")) { Text("Check again") }
-                    OutlinedButton(onClick = { session.dismissConnect() }) { Text("Back") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (onboarding) {
+            val npub = (state.identity as? IdentityView.Unlocked)?.npub
+            BrandHeader(npub?.let { LinuxSession.shortNpub(it) } ?: MOTTO, Modifier.padding(top = 32.dp))
+        }
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScreenTitle(if (onboarding) "Connect to your NStack" else "Add a workspace", focus.content, Modifier.testTag("screen-title"))
+                Notice(state, session)
+                when (val connect = state.connect) {
+                    is ConnectView.Checking -> Body("Checking ${LinuxSession.serverName(connect.origin)}…", Modifier.testTag("connect-checking"))
+                    is ConnectView.NoWorkspaces -> {
+                        Body("You're connected to ${connect.server}, but your account (${LinuxSession.shortNpub(connect.accountNpub)}) isn't in any workspace yet. Ask the NStack admin to add you.", Modifier.testTag("connect-empty"))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AmbButton("Copy my account ID", { copyText(connect.accountNpub) }, Modifier.testTag("copy-account"))
+                            AmbButton("Check again", { session.checkAgain(connect.connectionId) }, Modifier.testTag("check-again"), enabled = !state.working)
+                            AmbButton("Back", { session.dismissConnect() }, kind = AmbButtonKind.Ghost)
+                        }
+                    }
+                    is ConnectView.Connected -> {
+                        Muted("Choose a workspace on ${connect.server}")
+                        WorkspaceChoices(state, session, connect.connectionId)
+                    }
+                    else -> {
+                        Muted("Enter the address of your NStack. Your account must already have access to a workspace there.")
+                        val go = { if (!state.working && address.isNotBlank()) session.connect(address) }
+                        AmbTextField(address, { address = it.trim() }, "https://your-nstack.example", Modifier.fillMaxWidth().testTag("connect-address"), onSubmit = go)
+                        (state.connect as? ConnectView.Failed)?.let { failed ->
+                            NoticeBox("Could not connect to ${LinuxSession.serverName(failed.origin)}: ${failed.message}", NoticeTone.Warning, Modifier.testTag("connect-failed"))
+                        }
+                        AmbButton("Continue", go, Modifier.testTag("connect-continue"), kind = AmbButtonKind.Primary, enabled = !state.working && address.isNotBlank(), fill = true)
+                        Muted("Connection codes, QR images and FIPS routes are not supported on Linux yet.")
+                    }
                 }
-            }
-            is ConnectView.Connected -> {
-                Body("Choose a workspace on ${connect.server}")
-                WorkspaceChoices(state, session, connect.connectionId)
-            }
-            else -> {
-                Muted("Enter the address of your NStack. Your account must already have access to a workspace there.")
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it.trim() },
-                    label = { Text("https://your-nstack.example") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("connect-address"),
-                )
-                (state.connect as? ConnectView.Failed)?.let { failed ->
-                    Text(
-                        "Could not connect to ${LinuxSession.serverName(failed.origin)}: ${failed.message}",
-                        color = LocalAmbColors.current.warning, fontSize = 13.sp, modifier = Modifier.testTag("connect-failed"),
-                    )
-                }
-                Button(
-                    onClick = { session.connect(address) },
-                    enabled = !state.working && address.isNotBlank(),
-                    modifier = Modifier.testTag("connect-continue"),
-                ) { Text("Continue") }
-                Muted("Connection codes, QR images and FIPS routes are not supported on Linux yet.")
             }
         }
         if (state.workspaces.isNotEmpty() && state.connect !is ConnectView.Connected) {
-            SectionLabel("Workspaces on this computer")
-            WorkspaceChoices(state, session, connectionId = null)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("Workspaces on this computer")
+                WorkspaceChoices(state, session, connectionId = null)
+            }
         }
     }
 }
 
 @Composable
 private fun WorkspaceChoices(state: SessionState, session: LinuxSession, connectionId: String?) {
-    Panel {
+    Panel(padding = 6.dp) {
         state.workspaces.filter { connectionId == null || it.connectionId == connectionId }.forEach { w ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WorkspaceAvatar(w.label, 32.dp)
                 Column(Modifier.weight(1f)) {
-                    Body(w.label)
+                    Text(w.label, color = LocalAmbColors.current.foreground, fontSize = AmbType.body, fontWeight = FontWeight.SemiBold)
                     Muted(w.server + when {
                         w.accessRemoved -> " · no longer available to you"
                         w.id == state.activeWorkspaceId -> " · open"
@@ -205,11 +223,13 @@ private fun WorkspaceChoices(state: SessionState, session: LinuxSession, connect
                         else -> ""
                     })
                 }
-                OutlinedButton(
-                    onClick = { session.openWorkspace(w.id) },
+                AmbButton(
+                    "Open", { session.openWorkspace(w.id) },
+                    Modifier.testTag("open-workspace-${w.workspaceId}").semantics { contentDescription = "Open ${w.label}" },
+                    kind = AmbButtonKind.Primary, compact = true,
                     enabled = !state.working && !w.accessRemoved && w.id != state.activeWorkspaceId,
-                    modifier = Modifier.testTag("open-workspace-${w.workspaceId}").semantics { contentDescription = "Open ${w.label}" },
-                ) { Text("Open") }
+                    description = "Open ${w.label}",
+                )
             }
         }
     }

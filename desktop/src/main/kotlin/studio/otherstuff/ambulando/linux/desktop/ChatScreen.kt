@@ -12,15 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material3.Icon
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,29 +79,39 @@ fun ChatScreen(
 ) {
     val colors = LocalAmbColors.current
     val chat = state.chat
-    Column(modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp)) {
+    Column(modifier.fillMaxSize().background(colors.background)) {
         if (chat == null) {
-            ScreenTitle("Chat", focus.content, Modifier.testTag("screen-title"))
-            Spacer(Modifier.padding(6.dp))
-            Notice(state, session)
-            Text(
+            PageHeader("Chat", focus.content)
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) { Notice(state, session) }
+            EmptyState(
+                Icons.Outlined.Forum, "No conversation open",
                 when {
                     state.activeWorkspace == null -> "Open a workspace to see its channels."
                     state.tabs.isNotEmpty() -> "Choose a tab, or a channel in the sidebar (Ctrl+K to search)."
                     else -> "Choose a channel in the sidebar (Ctrl+K to search)."
                 },
-                color = colors.mutedForeground, fontSize = 14.sp, modifier = Modifier.testTag("chat-empty"),
+                titleTag = "chat-empty",
             )
             return@Column
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The conversation's own line under the header: the thread's way back and title, status and the panel toggle.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (chat.threadId != null) {
-                OutlinedButton(onClick = { session.closeThread() }, Modifier.testTag("thread-back")) { Text("Back to #${chat.channelLabel}") }
+                AmbButton(
+                    "#${chat.channelLabel}", { session.closeThread() }, Modifier.testTag("thread-back"),
+                    kind = AmbButtonKind.Ghost, compact = true, icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    description = "Back to #${chat.channelLabel}",
+                )
             }
             ScreenTitle(
-                if (chat.threadId == null) "#${chat.channelLabel}" else (chat.threadTitle?.takeIf { it.isNotBlank() } ?: "Thread"),
+                if (chat.threadId == null) "# ${chat.channelLabel}" else (chat.threadTitle?.takeIf { it.isNotBlank() } ?: "Thread"),
                 focus.content,
                 Modifier.weight(1f, fill = false).testTag("screen-title"),
+                size = AmbType.headline,
             )
             Spacer(Modifier.weight(1f))
             val status = when {
@@ -101,13 +119,13 @@ fun ChatScreen(
                 state.conversation.fetching -> "Updating…"
                 else -> null
             }
-            status?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("chat-status")) }
+            status?.let { Text(it, color = colors.mutedForeground, fontSize = AmbType.caption, maxLines = 1, modifier = Modifier.testTag("chat-status")) }
             onShowPanel?.let { show ->
-                OutlinedButton(onClick = show, Modifier.testTag("show-thread-panel").semantics { contentDescription = "Show thread panel (Ctrl+Backslash)" }) { Text("Show thread") }
+                AmbButton("Show thread", show, Modifier.testTag("show-thread-panel"), compact = true, description = "Show thread panel (Ctrl+Backslash)")
             }
         }
-        Spacer(Modifier.padding(4.dp))
-        Notice(state, session)
+        HorizontalDivider(color = colors.border)
+        state.notice?.let { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Notice(state, session) } }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MessageList(
                 conversation = state.conversation,
@@ -118,7 +136,6 @@ fun ChatScreen(
                 tag = "message-list",
             )
         }
-        HorizontalDivider(color = colors.border)
         Composer(
             draft = state.draft,
             label = if (chat.threadId != null) "Reply" else "Message #${chat.channelLabel}",
@@ -147,48 +164,86 @@ internal fun MessageList(
     val total = conversation.messages.size + conversation.pending.size
     LaunchedEffect(conversationKey, total) { if (total > 0) listState.scrollToItem(total - 1) }
     if (!conversation.loaded) {
-        Text("Loading saved messages…", color = colors.mutedForeground, fontSize = 13.sp)
+        Text("Loading saved messages…", Modifier.fillMaxWidth().padding(24.dp), color = colors.mutedForeground, fontSize = AmbType.callout, textAlign = TextAlign.Center)
         return
     }
     if (total == 0) {
         Text(
-            if (conversation.fetching) "Loading messages…" else "No messages yet.",
-            color = colors.mutedForeground, fontSize = 13.sp, modifier = Modifier.testTag("$tag-empty"),
+            if (conversation.fetching) "Loading messages…" else "No messages yet. Start a conversation below.",
+            Modifier.fillMaxWidth().padding(24.dp).testTag("$tag-empty"),
+            color = colors.mutedForeground, fontSize = AmbType.callout, textAlign = TextAlign.Center,
         )
         return
     }
-    LazyColumn(Modifier.fillMaxSize().testTag(tag), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(conversation.messages, key = { it.id }) { message -> MessageRow(message, inThread, onOpenThread, tag) }
+    LazyColumn(Modifier.fillMaxSize().testTag(tag), state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
+        var lastDay: String? = null
+        conversation.messages.forEach { message ->
+            val day = displayDay(message.createdAt)
+            if (day != null && day != lastDay) {
+                val label = day
+                item(key = "day-$label-${message.id}") { DaySeparator(label) }
+            }
+            lastDay = day ?: lastDay
+            item(key = message.id) { MessageRow(message, inThread, onOpenThread, tag) }
+        }
         items(conversation.pending, key = { "pending-" + it.id }) { pending -> PendingRow(pending, session, tag) }
     }
 }
 
+/** Mac chat day separator: a hairline either side of a muted date. */
+@Composable
+private fun DaySeparator(label: String) {
+    val colors = LocalAmbColors.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider(Modifier.weight(1f), color = colors.border)
+        Text(label, color = colors.mutedForeground, fontSize = AmbType.caption, fontWeight = FontWeight.Medium)
+        HorizontalDivider(Modifier.weight(1f), color = colors.border)
+    }
+}
+
+/**
+ * Mac `MessageRow`: everyone else's messages are a flat row with a round avatar, the sender in semibold and a muted
+ * time; your own sit on the right in a soft accent bubble.
+ */
 @Composable
 private fun MessageRow(message: MessageView, inThread: Boolean, onOpenThread: (String) -> Unit, listTag: String) {
     val colors = LocalAmbColors.current
     // The main list keeps its original tags; the panel's are prefixed so both can be on screen together.
     val prefix = if (listTag == "message-list") "" else "$listTag-"
-    Column(Modifier.fillMaxWidth().testTag("${prefix}message-${message.id}")) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(message.sender, color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(displayTime(message.createdAt), color = colors.faint, fontSize = 11.sp)
-        }
-        SelectionContainer { Text(message.body, color = colors.foreground, fontSize = 14.sp) }
-        val thread = message.threadId
-        if (!inThread && thread != null && message.replyCount > 0) {
-            val label = if (message.replyCount == 1) "1 reply" else "${message.replyCount} replies"
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
-            Text(
-                label,
-                Modifier
-                    .border(2.dp, if (focused) colors.focusRing else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onOpenThread(thread) }
-                    .semantics { contentDescription = "Open thread beside the channel, $label" }
-                    .testTag("${prefix}open-thread-${message.id}")
-                    .padding(horizontal = 2.dp, vertical = 2.dp),
-                color = colors.link, fontSize = 12.sp,
-            )
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = if (message.mine) 20.dp else 24.dp, top = 8.dp, bottom = 8.dp).testTag("${prefix}message-${message.id}"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, if (message.mine) Alignment.End else Alignment.Start),
+    ) {
+        if (!message.mine) PersonMonogram(message.sender, 32.dp)
+        Column(
+            Modifier.let { if (message.mine) it.widthIn(max = 560.dp).background(colors.accent, RoundedCornerShape(AmbMetrics.radiusControl * 2)).padding(horizontal = 14.dp, vertical = 10.dp) else it.weight(1f, fill = false) },
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(message.sender, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(displayTime(message.createdAt), color = colors.mutedForeground, fontSize = AmbType.caption)
+            }
+            SelectionContainer { Text(message.body, color = colors.foreground, fontSize = AmbType.body, lineHeight = AmbType.body * 1.45f) }
+            val thread = message.threadId
+            if (!inThread && thread != null && message.replyCount > 0) {
+                val label = if (message.replyCount == 1) "1 reply" else "${message.replyCount} replies"
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                Row(
+                    Modifier.padding(top = 4.dp)
+                        .background(colors.muted, RoundedCornerShape(AmbMetrics.radiusControl))
+                        .border(2.dp, if (focused) colors.focusRing else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
+                        .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onOpenThread(thread) }
+                        .semantics { contentDescription = "Open thread beside the channel, $label" }
+                        .testTag("${prefix}open-thread-${message.id}")
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(12.dp), tint = colors.primaryText)
+                    Text(label, color = colors.primaryText, fontSize = AmbType.callout, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
@@ -203,22 +258,30 @@ private fun PendingRow(pending: PendingView, session: LinuxSession, listTag: Str
         PendingState.Retrying -> "Not sent yet; retrying"
         PendingState.Failed -> "Not sent" + (pending.problem?.let { ": $it" } ?: "")
     }
-    Column(
-        Modifier.fillMaxWidth().background(colors.sidebar, RoundedCornerShape(AmbMetrics.radiusControl)).padding(8.dp).testTag("${prefix}pending-${pending.id}"),
-    ) {
-        Text("You · $label", color = if (pending.state == PendingState.Failed) colors.warning else colors.mutedForeground, fontSize = 12.sp)
-        SelectionContainer { Text(pending.body, color = colors.foreground, fontSize = 14.sp) }
-        if (pending.state == PendingState.Failed || pending.state == PendingState.Retrying) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                OutlinedButton(onClick = { session.retry(pending.id) }, Modifier.testTag("${prefix}retry-${pending.id}")) { Text("Retry") }
-                OutlinedButton(onClick = { session.editPending(pending.id) }) { Text("Edit") }
-                OutlinedButton(onClick = { session.removePending(pending.id) }, Modifier.testTag("${prefix}remove-${pending.id}")) { Text("Remove") }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+        Column(
+            Modifier.widthIn(max = 560.dp)
+                .background(colors.accent.copy(alpha = 0.6f), RoundedCornerShape(AmbMetrics.radiusControl * 2))
+                .padding(horizontal = 14.dp, vertical = 10.dp).testTag("${prefix}pending-${pending.id}"),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text("You · $label", color = if (pending.state == PendingState.Failed) colors.destructive else colors.mutedForeground, fontSize = AmbType.caption)
+            SelectionContainer { Text(pending.body, color = colors.foreground, fontSize = AmbType.body) }
+            if (pending.state == PendingState.Failed || pending.state == PendingState.Retrying) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    AmbButton("Retry", { session.retry(pending.id) }, Modifier.testTag("${prefix}retry-${pending.id}"), compact = true)
+                    AmbButton("Edit", { session.editPending(pending.id) }, compact = true)
+                    AmbButton("Remove", { session.removePending(pending.id) }, Modifier.testTag("${prefix}remove-${pending.id}"), compact = true, kind = AmbButtonKind.Destructive)
+                }
             }
         }
     }
 }
 
-/** A composer: Enter sends, Shift+Enter starts a new line. Its text is the durable draft of one conversation. */
+/**
+ * The Mac composer: the draft in a muted box with 18 dp corners and the round accent send button beside it.
+ * Enter sends, Shift+Enter starts a new line. Its text is the durable draft of one conversation.
+ */
 @Composable
 internal fun Composer(
     draft: String,
@@ -231,27 +294,67 @@ internal fun Composer(
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
 ) {
+    val colors = LocalAmbColors.current
     val canSend = enabled && draft.isNotBlank()
-    Row(modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = onChange,
-            label = { Text(label, maxLines = 1) },
-            modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 200.dp).testTag(tag)
-                .let { m -> if (focusRequester != null) m.focusRequester(focusRequester) else m }
-                .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
-                        if (canSend) onSend()
-                        true
-                    } else false
-                },
-        )
-        Button(onClick = onSend, enabled = canSend, modifier = Modifier.width(96.dp).testTag(sendTag)) { Text("Send") }
+    Column(modifier.fillMaxWidth()) {
+        HorizontalDivider(color = colors.border)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AmbTextField(
+                value = draft,
+                onValueChange = onChange,
+                placeholder = label,
+                enabled = enabled,
+                singleLine = false,
+                shape = RoundedCornerShape(18.dp),
+                minHeight = 36.dp,
+                modifier = Modifier.weight(1f).heightIn(max = 200.dp).testTag(tag)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
+                            if (canSend) onSend()
+                            true
+                        } else false
+                    },
+                focusRequester = focusRequester,
+            )
+            SendButton(canSend, onSend, sendTag)
+        }
     }
 }
 
-/** "2026-12-17T06:01:00.000Z" → "2026-12-17 06:01" in the computer's time zone. */
+/** Mac `arrow.up.circle.fill` at 30 pt: the accent when there is something to send, the border colour otherwise. */
+@Composable
+private fun SendButton(canSend: Boolean, onSend: () -> Unit, tag: String) {
+    val colors = LocalAmbColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        Modifier.size(36.dp)
+            .border(2.dp, if (focused) colors.focusRing else Color.Transparent, CircleShape)
+            .clickable(interactionSource = interaction, indication = null, enabled = canSend, role = Role.Button, onClick = onSend)
+            .semantics { contentDescription = "Send" }
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(30.dp).background(if (canSend) colors.primaryText else colors.border, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(18.dp), tint = if (canSend) colors.background else colors.card)
+        }
+    }
+}
+
+/** "2026-12-17T06:01:00.000Z" → "Today", "Yesterday" or "17 Dec" in the computer's time zone; null if unreadable. */
+internal fun displayDay(iso: String): String? = runCatching {
+    val zone = java.time.ZoneId.systemDefault()
+    val date = java.time.Instant.parse(iso).atZone(zone).toLocalDate()
+    val today = java.time.LocalDate.now(zone)
+    when (date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> java.time.format.DateTimeFormatter.ofPattern(if (date.year == today.year) "d MMM" else "d MMM yyyy").format(date)
+    }
+}.getOrNull()
+
+/** "2026-12-17T06:01:00.000Z" → "06:01" in the computer's time zone (the day is on the separator above). */
 internal fun displayTime(iso: String): String = runCatching {
     val instant = java.time.Instant.parse(iso)
-    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault()).format(instant)
+    java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(instant)
 }.getOrDefault(iso)

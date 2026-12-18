@@ -16,7 +16,7 @@ class ShellReducerTest {
             AppSection.strip(SectionVisibility()),
         )
         assertEquals(
-            listOf("Deck", "Chat", "Tasks", "Artefacts", "Files", "Agents", "Context"),
+            listOf("Deck", "Chat", "Tasks", "Artefacts", "Files", "Context"),
             AppSection.strip(SectionVisibility(agents = true, context = true)).map { it.title },
         )
     }
@@ -62,14 +62,23 @@ class ShellReducerTest {
 
     @Test
     fun hidingTheCurrentSectionReturnsHomeAndBackSkipsIt() {
-        val start = ShellState(preferences = UiPreferences(showAgents = true))
-        val onAgents = start.run(ShellCommand.Open(Route.Section(AppSection.Agents)), ShellCommand.Open(Route.Settings))
-        val hidden = onAgents.run(ShellCommand.SetSectionVisible(AppSection.Agents, false))
+        val start = ShellState(preferences = UiPreferences(showContext = true))
+        val onContext = start.run(ShellCommand.Open(Route.Section(AppSection.Context)), ShellCommand.Open(Route.Settings))
+        val hidden = onContext.run(ShellCommand.SetSectionVisible(AppSection.Context, false))
         assertEquals(Route.Settings, hidden.route)
         assertEquals(Route.Home, hidden.run(ShellCommand.Back).route)
 
         val onChat = ShellState().run(ShellCommand.GoToNumberedSection(2), ShellCommand.SetSectionVisible(AppSection.Chat, false))
         assertEquals(Route.Home, onChat.route)
+    }
+
+    @Test
+    fun agentsAndAppsAreSidebarDestinationsThatAreAlwaysReachable() {
+        // As on the Mac: Agents and Apps are sidebar rows, never strip tabs, and opening them never depends on a setting.
+        val state = ShellState(preferences = UiPreferences(showAgents = false))
+        assertEquals(Route.Section(AppSection.Agents), state.run(ShellCommand.Open(Route.Section(AppSection.Agents))).route)
+        assertEquals(Route.Section(AppSection.Apps), state.run(ShellCommand.Open(Route.Section(AppSection.Apps))).route)
+        assertTrue(AppSection.Agents !in AppSection.strip(SectionVisibility(agents = true)))
     }
 
     @Test
@@ -119,7 +128,9 @@ class ShellReducerTest {
         val state = ShellState().run(ShellCommand.GoToNumberedSection(3))
         assertEquals("section:tasks", state.preferences.lastRoute)
         assertEquals(Route.Section(AppSection.Tasks), ShellState.restore(state.preferences).route)
-        assertEquals(Route.Home, ShellState.restore(UiPreferences(lastRoute = "section:agents")).route)
+        // Agents is a sidebar destination that is always available (Mac), so it restores; a hidden tab does not.
+        assertEquals(Route.Section(AppSection.Agents), ShellState.restore(UiPreferences(lastRoute = "section:agents")).route)
+        assertEquals(Route.Home, ShellState.restore(UiPreferences(lastRoute = "section:context")).route)
         assertEquals(Route.Home, ShellState.restore(UiPreferences(lastRoute = "nonsense")).route)
         assertEquals(Route.Diagnostics, ShellState.restore(UiPreferences(lastRoute = "diagnostics")).route)
     }

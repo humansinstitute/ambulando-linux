@@ -114,7 +114,11 @@ class ShellUiTest {
         show(controller())
         onNodeWithTag("screen-title").assertTextEquals("Ambulando for Linux")
         onNodeWithTag("strip-home").assertIsSelected()
+        // The build is in the workspace menu at the foot of the sidebar (the Mac keeps it in About).
+        onNodeWithTag("sidebar-workspace-menu").performClick()
         onNodeWithTag("sidebar-build").assertTextEquals("Build 42")
+        onNodeWithTag("sidebar-workspace-menu").performClick()
+        waitForIdle()
         // Without an account session (shell-only), Home and the sidebar say so plainly.
         onAllNodesWithText("No workspace open").assertCountEquals(1)
         onAllNodesWithText("Not available in this build").assertCountEquals(1)
@@ -143,8 +147,14 @@ class ShellUiTest {
         show(controller())
         onNodeWithTag("strip-tasks").performClick()
         onNodeWithTag("screen-title").assertTextEquals("Tasks")
+        onNodeWithTag("sidebar-agents").performClick()
+        onNodeWithTag("screen-title").assertTextEquals("Agents")
+        onNodeWithTag("sidebar-workspace-menu").performClick()
         onNodeWithTag("sidebar-settings").performClick()
-        onNodeWithTag("screen-title").assertTextEquals("Settings")
+        // Settings opens on its first pane, as the Mac's settings window does.
+        onNodeWithTag("screen-title").assertTextEquals("Appearance")
+        onNodeWithTag("settings-pane-keyboard").performClick()
+        onNodeWithTag("screen-title").assertTextEquals("Keyboard")
     }
 
     @Test
@@ -189,7 +199,7 @@ class ShellUiTest {
         val controller = controller()
         show(controller)
         ctrl(Key.Comma)
-        onNodeWithTag("screen-title").assertTextEquals("Settings")
+        onNodeWithTag("screen-title").assertTextEquals("Appearance")
         onNodeWithText("Desktop preference: portal: prefer dark").assertExists()
         onNodeWithTag("theme-light").performClick()
         assertEquals(ThemePreference.Light, controller.state.value.preferences.theme)
@@ -197,11 +207,14 @@ class ShellUiTest {
         onNodeWithTag("text-scale").assertTextEquals("110%")
         ctrl(Key.Zero)
         onNodeWithTag("text-scale").assertTextEquals("100%")
+        onNodeWithTag("settings-pane-navigation").performClick()
+        onNodeWithTag("strip-context").assertDoesNotExist()
+        onNodeWithTag("show-context").performClick()
+        onNodeWithTag("strip-context").assertExists()
+        // Agents is a sidebar row on the Mac, never a tab.
         onNodeWithTag("strip-agents").assertDoesNotExist()
-        onNodeWithTag("show-agents").performClick()
-        onNodeWithTag("strip-agents").assertExists()
         ctrl(Key.Six)
-        onNodeWithTag("screen-title").assertTextEquals("Agents")
+        onNodeWithTag("screen-title").assertTextEquals("Context")
     }
 
     @Test

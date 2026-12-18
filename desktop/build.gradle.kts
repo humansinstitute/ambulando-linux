@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
     implementation(libs.kotlinx.coroutines.swing)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.junit)

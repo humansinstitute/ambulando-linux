@@ -167,6 +167,11 @@ class ChatUiTest {
         onNodeWithTag("open-workspace-${SampleIds.STUDIO}").performClick()
 
         // Channels appear in the sidebar from the workspace's own partition.
+        // Scopes start closed, as on the Mac: open the one holding #general, then choose the channel.
+        waitUntil(timeoutMillis = 20_000) { session.state.value.navigation.channel(SampleIds.GENERAL) != null }
+        val scope = session.state.value.navigation.channel(SampleIds.GENERAL)!!.scopeId
+        waitForTag("scope-$scope")
+        onNodeWithTag("scope-$scope").performClick()
         waitForTag("channel-${SampleIds.GENERAL}")
         onNodeWithTag("channel-${SampleIds.GENERAL}").performClick()
         waitForTag("message-list")
@@ -205,7 +210,8 @@ class ChatUiTest {
 
         // Unlock returns to the open channel, and it is live again.
         waitForTag("message-list")
-        onNodeWithTag("channel-${SampleIds.GENERAL}").assertExists()
+        assertEquals(SampleIds.GENERAL, session.state.value.chat?.channelId)
+        onNodeWithTag("sidebar").assertExists()
         tower.postAsMember(SampleIds.GENERAL, "After unlock, from Ana")
         waitForText("After unlock, from Ana")
     }

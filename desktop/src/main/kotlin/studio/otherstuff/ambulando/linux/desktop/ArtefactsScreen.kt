@@ -4,9 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,12 +36,12 @@ private val gap = Arrangement.spacedBy(14.dp)
 
 @Composable
 private fun Muted(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = 13.sp)
+    Text(text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = AmbType.callout)
 }
 
 @Composable
 private fun Body(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = LocalAmbColors.current.foreground, fontSize = 14.sp)
+    Text(text, modifier, color = LocalAmbColors.current.foreground, fontSize = AmbType.body)
 }
 
 /**
@@ -50,16 +57,15 @@ fun ArtefactsScreen(controller: ArtefactsController, focus: FocusRegions) {
     val colors = LocalAmbColors.current
     // The local list shows at once; when it is in front, ask NStack for this channel's files behind it (user priority).
     LaunchedEffect(state.loaded, state.channelLabel) { if (state.loaded) controller.refresh() }
-    Column(verticalArrangement = gap) {
-        ScreenTitle(AppSection.Artefacts.title, focus.content, Modifier.testTag("screen-title"))
+    PageHeader(AppSection.Artefacts.title, focus.content) {
+        AmbButton("Refresh", controller::refresh, Modifier.testTag("artefacts-refresh"), compact = true, icon = Icons.Outlined.Refresh)
+    }
+    Column(Modifier.padding(horizontal = 28.dp, vertical = 20.dp).widthIn(max = AmbMetrics.contentMaxWidth), verticalArrangement = gap) {
         Muted(state.channelLabel?.let { "HTML artefacts in $it." } ?: "HTML artefacts in this workspace. Open a channel to see only its artefacts.")
         ViewerStatus(state, controller)
         state.notice?.let { notice ->
-            Panel(background = colors.warningBackground) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(notice, Modifier.weight(1f).testTag("artefacts-notice"), color = colors.warning, fontSize = 14.sp)
-                    OutlinedButton(onClick = controller::clearNotice) { Text("Dismiss") }
-                }
+            NoticeBox(notice, NoticeTone.Warning, textTag = "artefacts-notice") {
+                AmbButton("Dismiss", controller::clearNotice, compact = true)
             }
         }
         state.externalOffer?.let { offer ->
@@ -68,8 +74,8 @@ fun ArtefactsScreen(controller: ArtefactsController, focus: FocusRegions) {
                     Body("${offer.artefactTitle} links to ${offer.host}. Open it in your browser, outside Ambulando?")
                     Muted(offer.url)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = controller::openExternal, modifier = Modifier.testTag("artefacts-open-external")) { Text("Open in browser") }
-                        OutlinedButton(onClick = controller::dismissExternal) { Text("Stay here") }
+                        AmbButton("Open in browser", controller::openExternal, Modifier.testTag("artefacts-open-external"), kind = AmbButtonKind.Primary, compact = true)
+                        AmbButton("Stay here", controller::dismissExternal, compact = true)
                     }
                 }
             }
@@ -79,20 +85,18 @@ fun ArtefactsScreen(controller: ArtefactsController, focus: FocusRegions) {
             Panel {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.windows.forEach { WindowRow(it, controller) }
-                    OutlinedButton(onClick = { controller.closeAll("person") }, modifier = Modifier.testTag("artefacts-close-all")) { Text("Close all artefact windows") }
+                    AmbButton("Close all artefact windows", { controller.closeAll("person") }, Modifier.testTag("artefacts-close-all"), compact = true)
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionLabel("Artefacts", Modifier.weight(1f))
-            OutlinedButton(onClick = controller::refresh, modifier = Modifier.testTag("artefacts-refresh")) { Text("Refresh") }
-        }
+        SectionLabel("HTML artefacts")
         when {
             !state.loaded -> Muted("Loading the artefacts saved on this computer…")
             state.items.isEmpty() -> Muted("No HTML artefacts here yet.", Modifier.testTag("artefacts-empty"))
-            else -> Panel {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.items.forEach { ArtefactRow(it, state, controller) }
+            else -> Panel(padding = 0.dp) {
+                state.items.forEachIndexed { i, entry ->
+                    if (i > 0) HorizontalDivider(color = colors.border)
+                    ArtefactRow(entry, state, controller)
                 }
             }
         }
@@ -113,9 +117,9 @@ private fun ViewerStatus(state: ArtefactsState, controller: ArtefactsController)
         is ViewerAvailability.Available -> Muted("Artefacts open in a sandboxed viewer window without network, storage or access to your account (${v.detail}).", Modifier.testTag("artefacts-viewer-available"))
         is ViewerAvailability.Unavailable -> Panel(background = colors.warningBackground) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("artefacts-viewer-unavailable")) {
-                Text("Artefacts cannot be opened on this computer: ${v.reason}", color = colors.warning, fontSize = 14.sp)
+                Text("Artefacts cannot be opened on this computer: ${v.reason}", color = colors.warning, fontSize = AmbType.body, fontWeight = FontWeight.SemiBold)
                 v.advice?.let { Body(it) }
-                OutlinedButton(onClick = controller::checkViewer) { Text("Check again") }
+                AmbButton("Check again", controller::checkViewer, compact = true)
             }
         }
     }
@@ -126,19 +130,20 @@ private fun ArtefactRow(entry: ArtefactEntry, state: ArtefactsState, controller:
     val opening = state.opening == entry.fileId
     val canOpen = state.viewer is ViewerAvailability.Available && state.opening == null
     Row(
-        Modifier.fillMaxWidth().testTag("artefact-row"),
+        Modifier.fillMaxWidth().testTag("artefact-row").padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Icon(Icons.Outlined.Description, null, Modifier.size(18.dp), tint = LocalAmbColors.current.mutedForeground)
         Column(Modifier.weight(1f)) {
-            Body(entry.name)
+            Text(entry.name, color = LocalAmbColors.current.foreground, fontSize = AmbType.body, fontWeight = FontWeight.SemiBold)
             Muted(listOfNotNull("HTML", entry.updatedAt.takeIf { it.isNotBlank() }?.let { "updated " + displayTime(it) }, entry.sizeBytes?.let(::sizeLabel)).joinToString(" · "))
         }
-        Button(
-            onClick = { controller.open(entry.fileId) },
-            enabled = canOpen,
-            modifier = Modifier.testTag("artefact-open").semantics { contentDescription = "Open ${entry.name} in a viewer window" },
-        ) { Text(if (opening) "Opening…" else "Open") }
+        AmbButton(
+            if (opening) "Opening…" else "Open", { controller.open(entry.fileId) },
+            Modifier.testTag("artefact-open"), kind = AmbButtonKind.Primary, compact = true, enabled = canOpen,
+            description = "Open ${entry.name} in a viewer window",
+        )
     }
 }
 
@@ -149,10 +154,7 @@ private fun WindowRow(window: ArtefactWindowView, controller: ArtefactsControlle
             Body(window.title)
             Muted("Version ${window.versionNumber} · ${if (window.shown) "showing" else "starting"}")
         }
-        OutlinedButton(
-            onClick = { controller.close(window.windowId) },
-            modifier = Modifier.semantics { contentDescription = "Close the ${window.title} window" },
-        ) { Text("Close") }
+        AmbButton("Close", { controller.close(window.windowId) }, compact = true, description = "Close the ${window.title} window")
     }
 }
 

@@ -12,6 +12,8 @@ secp256k1 = "0.24.0"
 bouncycastle = "1.86"
 androidxSqlite = "2.7.1"
 junit = "4.13.2"
+# Material icons stopped following the Compose version at 1.7.3; Android uses the same Outlined set.
+composeMaterialIcons = "1.7.3"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -21,6 +23,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
+compose-material-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeMaterialIcons" }
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
 junit = { module = "junit:junit", version.ref = "junit" }
 # Used by Android `core` (included from the pinned snapshot) and by the Linux runtime.

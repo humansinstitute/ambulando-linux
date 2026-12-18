@@ -7,8 +7,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Ambulando colour tokens. Values follow the Mac app's `Amb` tokens
@@ -47,6 +54,12 @@ data class AmbColors(
     val infoBackground: Color,
     val link: Color,
     val focusRing: Color,
+    /** Unified Deck page and header surface, and its hairline (Mac `Amb.deckPage`, `Amb.deckDivider`). */
+    val deckPage: Color,
+    val deckDivider: Color,
+    /** Neutral fallback avatar fill and its initials (Mac `Amb.monogram`). */
+    val monogram: Color,
+    val monogramForeground: Color,
 )
 
 private fun rgb(value: Long) = Color(0xFF000000 or value)
@@ -64,6 +77,8 @@ val LightAmbColors = AmbColors(
     warning = rgb(0x805400), warningBackground = rgb(0xFFF3D6),
     info = rgb(0x215C85), infoBackground = rgb(0xE8F1F9),
     link = rgb(0x0B5CC7), focusRing = rgb(0x6E56CF),
+    deckPage = rgb(0xFAFAFB), deckDivider = rgb(0xE6E6EA),
+    monogram = rgb(0xE4E4E8), monogramForeground = rgb(0x3A3B40),
 )
 
 val DarkAmbColors = AmbColors(
@@ -79,16 +94,92 @@ val DarkAmbColors = AmbColors(
     warning = rgb(0xF3CF80), warningBackground = rgb(0x40331C),
     info = rgb(0xADD2F0), infoBackground = rgb(0x20384C),
     link = rgb(0x8CC4FF), focusRing = rgb(0xC6BBFF),
+    deckPage = rgb(0x0E0E10), deckDivider = rgb(0x242427),
+    monogram = rgb(0x2A2B30), monogramForeground = rgb(0xD0D1D6),
 )
 
-/** Shape and spacing tokens (Mac `Amb.radiusPanel`, `Amb.radiusControl`). */
+/** Shape and spacing tokens (Mac `Amb.radiusPanel`, `Amb.radiusControl`, `Amb.Space`). */
 object AmbMetrics {
     val radiusPanel = 10.dp
     val radiusControl = 6.dp
     val stripHeight = 36.dp
+    /** Mac location bar (`MacLocationBar`): sidebar toggle, Home avatar, breadcrumb and actions. */
+    val locationBarHeight = 38.dp
+    /** Mac `Amb.touchTarget`: filled buttons and fields. */
+    val controlHeight = 36.dp
     val sidebarWidthMedium = 220.dp
     val sidebarWidthExpanded = 260.dp
     val contentMaxWidth = 860.dp
+    /** Identity and connection screens: a readable column in the window (Mac `onboardingWidth`). */
+    val onboardingWidth = 620.dp
+}
+
+/**
+ * Geist and Geist Mono (SIL OFL 1.1, `resources/fonts/GEIST_OFL.txt`), the same faces the Mac and Android apps
+ * bundle. A missing face falls back to the platform sans-serif.
+ */
+object AmbFonts {
+    val sans: FontFamily = runCatching {
+        FontFamily(
+            Font("fonts/Geist-Regular.otf", FontWeight.Normal),
+            Font("fonts/Geist-Medium.otf", FontWeight.Medium),
+            Font("fonts/Geist-SemiBold.otf", FontWeight.SemiBold),
+            Font("fonts/Geist-Bold.otf", FontWeight.Bold),
+            Font("fonts/Geist-Bold.otf", FontWeight.ExtraBold),
+        )
+    }.getOrDefault(FontFamily.SansSerif)
+
+    val mono: FontFamily = runCatching {
+        FontFamily(
+            Font("fonts/GeistMono-Regular.otf", FontWeight.Normal),
+            Font("fonts/GeistMono-Medium.otf", FontWeight.Medium),
+            Font("fonts/GeistMono-Bold.otf", FontWeight.SemiBold),
+            Font("fonts/GeistMono-Bold.otf", FontWeight.Bold),
+        )
+    }.getOrDefault(FontFamily.Monospace)
+}
+
+/**
+ * The Mac's text styles in points (macOS `Font.TextStyle` sizes, scaled by Settings › Text size), so a Linux screen
+ * sets type the way its Mac counterpart does: `AmbType.subheadline` is `.font(.amb(.subheadline))`.
+ */
+object AmbType {
+    val largeTitle: TextUnit = 26.sp
+    val title: TextUnit = 22.sp
+    val title2: TextUnit = 17.sp
+    val title3: TextUnit = 15.sp
+    val headline: TextUnit = 13.sp
+    val body: TextUnit = 13.sp
+    val callout: TextUnit = 12.sp
+    val subheadline: TextUnit = 11.sp
+    val footnote: TextUnit = 10.sp
+    val caption: TextUnit = 10.sp
+
+    fun style(size: TextUnit, weight: FontWeight = FontWeight.Normal) =
+        TextStyle(fontFamily = AmbFonts.sans, fontSize = size, fontWeight = weight, lineHeight = size * 1.35f)
+}
+
+private fun ambTypography(): Typography {
+    val base = Typography()
+    fun TextStyle.geist(size: TextUnit, weight: FontWeight) =
+        copy(fontFamily = AmbFonts.sans, fontSize = size, fontWeight = weight, lineHeight = size * 1.35f, letterSpacing = 0.sp)
+    return Typography(
+        displayLarge = base.displayLarge.geist(AmbType.largeTitle, FontWeight.SemiBold),
+        displayMedium = base.displayMedium.geist(AmbType.largeTitle, FontWeight.SemiBold),
+        displaySmall = base.displaySmall.geist(AmbType.title, FontWeight.SemiBold),
+        headlineLarge = base.headlineLarge.geist(AmbType.title, FontWeight.SemiBold),
+        headlineMedium = base.headlineMedium.geist(AmbType.title2, FontWeight.SemiBold),
+        headlineSmall = base.headlineSmall.geist(AmbType.title3, FontWeight.SemiBold),
+        titleLarge = base.titleLarge.geist(AmbType.title2, FontWeight.SemiBold),
+        titleMedium = base.titleMedium.geist(AmbType.headline, FontWeight.SemiBold),
+        titleSmall = base.titleSmall.geist(AmbType.subheadline, FontWeight.SemiBold),
+        bodyLarge = base.bodyLarge.geist(AmbType.body, FontWeight.Normal),
+        bodyMedium = base.bodyMedium.geist(AmbType.body, FontWeight.Normal),
+        bodySmall = base.bodySmall.geist(AmbType.callout, FontWeight.Normal),
+        labelLarge = base.labelLarge.geist(AmbType.body, FontWeight.Medium),
+        labelMedium = base.labelMedium.geist(AmbType.subheadline, FontWeight.Medium),
+        labelSmall = base.labelSmall.geist(AmbType.caption, FontWeight.Medium),
+    )
 }
 
 val LocalAmbColors = staticCompositionLocalOf { LightAmbColors }
@@ -108,6 +199,9 @@ fun AmbulandoTheme(dark: Boolean, content: @Composable () -> Unit) {
         surface = amb.card,
         onSurface = amb.foreground,
         surfaceVariant = amb.muted,
+        surfaceContainer = amb.raised,
+        surfaceContainerLow = amb.raised,
+        surfaceContainerHigh = amb.raised,
         onSurfaceVariant = amb.mutedForeground,
         outline = amb.borderStrong,
         outlineVariant = amb.border,
@@ -115,6 +209,6 @@ fun AmbulandoTheme(dark: Boolean, content: @Composable () -> Unit) {
         errorContainer = amb.destructiveBackground,
     )
     CompositionLocalProvider(LocalAmbColors provides amb) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme, typography = ambTypography(), content = content)
     }
 }

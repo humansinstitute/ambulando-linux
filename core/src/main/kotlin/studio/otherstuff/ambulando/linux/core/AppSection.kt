@@ -20,25 +20,31 @@ enum class AppSection(val title: String, val storageKey: String, val summary: St
         fun fromStorageKey(key: String?): AppSection? = entries.firstOrNull { it.storageKey == key }
 
         /**
-         * Sections in the navigation strip. Apps lives in the sidebar, as on the
-         * Mac since source build 202. Their position here is their number:
-         * Ctrl+1 opens the first.
+         * Sections in the navigation strip. Apps and Agents live in the sidebar
+         * and are always reachable there, as on the Mac (Apps since source build
+         * 202; Agents is "always visible on Mac" in `WorkspacePeerLinks`). Their
+         * position here is their number: Ctrl+1 opens the first.
          */
         fun strip(visibility: SectionVisibility): List<AppSection> = entries.filter { section ->
             when (section) {
-                Apps -> false
+                Apps, Agents -> false
                 Chat -> visibility.chat
-                Agents -> visibility.agents
                 Context -> visibility.context
                 else -> true
             }
         }
+
+        /** Sidebar destinations: not strip tabs, never hidden. */
+        val sidebarSections: Set<AppSection> = setOf(Apps, Agents)
     }
 }
 
-/** Device-local section options, with the Mac's defaults (Agents and Context off). */
+/**
+ * Device-local section options, with the Mac's defaults (Context off). [agents] is kept for saved preferences from
+ * earlier builds; Agents is now a sidebar destination and always visible, as on the Mac.
+ */
 data class SectionVisibility(val chat: Boolean = true, val agents: Boolean = false, val context: Boolean = false) {
-    fun isVisible(section: AppSection): Boolean = section == AppSection.Apps || section in AppSection.strip(this)
+    fun isVisible(section: AppSection): Boolean = section in AppSection.sidebarSections || section in AppSection.strip(this)
 }
 
 /**

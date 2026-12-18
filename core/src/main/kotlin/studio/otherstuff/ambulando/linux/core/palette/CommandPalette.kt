@@ -77,6 +77,7 @@ object CommandPalette {
         if (shell.canGoBack) add(command("back", "Back", ShellCommand.Back))
         add(command("sidebar", if (shell.preferences.sidebarVisible) "Hide sidebar" else "Show sidebar", ShellCommand.ToggleSidebar))
         add(PaletteEntry("apps", "Go to Apps", PaletteKind.Command, PaletteAction.Shell(ShellCommand.Open(Route.Section(AppSection.Apps)))))
+        add(PaletteEntry("agents", "Go to Agents", PaletteKind.Command, PaletteAction.Shell(ShellCommand.Open(Route.Section(AppSection.Agents)))))
         add(command("settings", "Settings", ShellCommand.Open(Route.Settings)))
         add(command("diagnostics", "Diagnostics", ShellCommand.Open(Route.Diagnostics)))
         if (unlocked) {

@@ -1,5 +1,17 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.LastPage
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,8 +45,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -169,7 +179,7 @@ fun ChatWorkspace(shell: ShellState, plan: PanePlan, state: SessionState, sessio
 private fun TabStrip(tabs: List<TabView>, session: LinuxSession, controller: AppController) {
     val colors = LocalAmbColors.current
     Row(
-        Modifier.fillMaxWidth().background(colors.background).testTag("tab-strip")
+        Modifier.fillMaxWidth().background(colors.deckPage).testTag("tab-strip")
             .semantics { paneTitle = "Conversation tabs" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -179,7 +189,7 @@ private fun TabStrip(tabs: List<TabView>, session: LinuxSession, controller: App
         ) {
             tabs.forEachIndexed { index, tab -> ConversationTab(tab, index, session) }
         }
-        SmallButton("+", "New tab: choose a conversation (Ctrl+T)", "tab-new") { controller.dispatch(ShellCommand.OpenPalette(newTab = true)) }
+        SmallButton(Icons.Outlined.Add, "New tab: choose a conversation (Ctrl+T)", "tab-new") { controller.dispatch(ShellCommand.OpenPalette(newTab = true)) }
         Spacer(Modifier.width(8.dp))
     }
 }
@@ -195,8 +205,9 @@ private fun ConversationTab(tab: TabView, index: Int, session: LinuxSession) {
     val shape = RoundedCornerShape(AmbMetrics.radiusControl)
     val number = if (index < 9) " (Alt+${index + 1})" else ""
     Row(
-        Modifier.heightIn(min = 32.dp)
-            .background(if (tab.active) colors.selectedFill else if (hovered) colors.hoverFill else Color.Transparent, shape)
+        Modifier.heightIn(min = 30.dp)
+            .background(if (tab.active) colors.background else if (hovered) colors.hoverFill else Color.Transparent, shape)
+            .border(1.dp, if (tab.active) colors.border else Color.Transparent, shape)
             .border(2.dp, if (focused) colors.focusRing else Color.Transparent, shape)
             .hoverable(interaction)
             .selectable(selected = tab.active, interactionSource = interaction, indication = null, role = Role.Tab) { session.selectTab(tab.key) }
@@ -206,28 +217,30 @@ private fun ConversationTab(tab: TabView, index: Int, session: LinuxSession) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Icon(if (tab.key.threadId != null) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Tag, null, Modifier.size(13.dp), tint = colors.mutedForeground)
         Text(
-            tab.title + if (tab.unread) "  •" else "",
+            tab.title,
             Modifier.widthIn(max = 220.dp),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = if (tab.active) colors.foreground else colors.secondaryForeground,
             fontWeight = if (tab.active) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 13.sp,
+            fontSize = AmbType.callout,
         )
-        SmallButton("×", "Close tab ${tab.title}" + if (tab.active) " (Ctrl+W)" else "", "${tabTag(tab)}-close") { session.closeTab(tab.key) }
+        if (tab.unread) Box(Modifier.size(7.dp).background(colors.primary, CircleShape))
+        SmallButton(Icons.Outlined.Close, "Close tab ${tab.title}" + if (tab.active) " (Ctrl+W)" else "", "${tabTag(tab)}-close") { session.closeTab(tab.key) }
     }
 }
 
 /** A compact, labelled, keyboard-reachable button. */
 @Composable
-private fun SmallButton(text: String, description: String, tag: String, onClick: () -> Unit) {
+private fun SmallButton(icon: ImageVector, description: String, tag: String, onClick: () -> Unit) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(AmbMetrics.radiusControl)
     Box(
-        Modifier.size(26.dp)
+        Modifier.size(24.dp)
             .background(if (hovered) colors.hoverFill else Color.Transparent, shape)
             .border(2.dp, if (focused) colors.focusRing else Color.Transparent, shape)
             .hoverable(interaction)
@@ -235,7 +248,7 @@ private fun SmallButton(text: String, description: String, tag: String, onClick:
             .semantics { contentDescription = description }
             .testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = colors.mutedForeground, fontSize = 15.sp) }
+    ) { Icon(icon, null, Modifier.size(14.dp), tint = colors.mutedForeground) }
 }
 
 /**
@@ -256,31 +269,35 @@ private fun ThreadPanel(panel: ThreadPanelView, unlocked: Boolean, overlay: Bool
                     if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { session.closeThreadPanel(); true } else false
                 }
             }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             if (overlay) {
-                OutlinedButton(onClick = { session.closeThreadPanel() }, Modifier.testTag("thread-panel-back")) { Text("Back to #${target.channelLabel}", maxLines = 1) }
+                AmbButton(
+                    "#${target.channelLabel}", { session.closeThreadPanel() }, Modifier.testTag("thread-panel-back"),
+                    kind = AmbButtonKind.Ghost, compact = true, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = "Back to #${target.channelLabel}",
+                )
             }
             Column(Modifier.weight(1f)) {
                 PanelTitle(title, focus.panel)
-                Text("in #${target.channelLabel}", color = colors.mutedForeground, fontSize = 12.sp, maxLines = 1)
+                Text("Thread in #${target.channelLabel}", color = colors.mutedForeground, fontSize = AmbType.caption, maxLines = 1)
             }
-            SmallButton("⇱", "Open thread in a tab", "thread-panel-tab") { session.openPanelThreadInTab() }
-            if (!overlay) SmallButton("›", "Collapse thread panel (Ctrl+Backslash)", "thread-panel-collapse") { controller.dispatch(ShellCommand.TogglePanel) }
-            SmallButton("×", "Close thread panel", "thread-panel-close") { session.closeThreadPanel() }
+            SmallButton(Icons.AutoMirrored.Outlined.OpenInNew, "Open thread in a tab", "thread-panel-tab") { session.openPanelThreadInTab() }
+            if (!overlay) SmallButton(Icons.AutoMirrored.Outlined.LastPage, "Collapse thread panel (Ctrl+Backslash)", "thread-panel-collapse") { controller.dispatch(ShellCommand.TogglePanel) }
+            SmallButton(Icons.Outlined.Close, "Close thread panel", "thread-panel-close") { session.closeThreadPanel() }
         }
+        HorizontalDivider(color = colors.border)
         val status = when {
             panel.conversation.fetchProblem != null -> "Could not update: ${panel.conversation.fetchProblem}"
             panel.conversation.fetching -> "Updating…"
             else -> null
         }
-        status?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, modifier = Modifier.testTag("thread-panel-status")) }
-        Spacer(Modifier.padding(4.dp))
+        status?.let { Text(it, color = colors.mutedForeground, fontSize = AmbType.caption, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("thread-panel-status")) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MessageList(panel.conversation, target, inThread = true, session, onOpenThread = {}, tag = "panel-list")
         }
-        HorizontalDivider(color = colors.border)
         Composer(
             draft = panel.draft,
             label = "Reply in thread",
@@ -303,7 +320,7 @@ private fun PanelTitle(text: String, focusRequester: FocusRequester) {
         Modifier.focusRequester(focusRequester).focusable(interactionSource = interaction)
             .border(2.dp, if (focused) colors.focusRing else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
             .testTag("thread-panel-title").padding(2.dp),
-        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        fontSize = AmbType.headline, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -333,19 +350,20 @@ fun CommandPaletteOverlay(shell: ShellState, session: SessionState, controller: 
         Column(
             Modifier.padding(top = 56.dp, start = 12.dp, end = 12.dp)
                 .width(minOf(560.dp, windowWidth - 24.dp))
-                .background(colors.card, RoundedCornerShape(AmbMetrics.radiusPanel))
-                .border(1.dp, colors.border, RoundedCornerShape(AmbMetrics.radiusPanel))
+                .background(colors.raised, RoundedCornerShape(AmbMetrics.radiusPanel))
+                .border(1.dp, colors.borderStrong, RoundedCornerShape(AmbMetrics.radiusPanel))
                 // Swallow clicks so they do not reach the scrim.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .testTag("palette").semantics { paneTitle = "Command palette" }
                 .padding(10.dp),
         ) {
-            OutlinedTextField(
+            AmbTextField(
                 value = query,
                 onValueChange = { query = it; selected = 0 },
-                singleLine = true,
-                label = { Text(if (request.newTab) "Open in a new tab" else "Go to a tab, channel or command") },
-                modifier = Modifier.fillMaxWidth().focusRequester(field).testTag("palette-query")
+                placeholder = if (request.newTab) "Open in a new tab" else "Go to a tab, channel or command",
+                leading = { Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = colors.mutedForeground) },
+                focusRequester = field,
+                modifier = Modifier.fillMaxWidth().testTag("palette-query")
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (e.key) {
@@ -359,7 +377,7 @@ fun CommandPaletteOverlay(shell: ShellState, session: SessionState, controller: 
             )
             Spacer(Modifier.padding(3.dp))
             if (shown.isEmpty()) {
-                Text("Nothing matches.", Modifier.padding(8.dp).testTag("palette-empty"), color = colors.mutedForeground, fontSize = 13.sp)
+                Text("Nothing matches.", Modifier.padding(8.dp).testTag("palette-empty"), color = colors.mutedForeground, fontSize = AmbType.callout)
             }
             LazyColumn(Modifier.heightIn(max = 380.dp).fillMaxWidth(), state = list) {
                 itemsIndexed(shown, key = { _, e -> e.id }) { index, entry ->
@@ -383,9 +401,9 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, onChoose: () -> U
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(entry.title, Modifier.weight(1f), color = colors.foreground, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(entry.title, Modifier.weight(1f), color = colors.foreground, fontSize = AmbType.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        entry.detail?.let { Text(it, color = colors.mutedForeground, fontSize = 12.sp, maxLines = 1) }
-        Text(entry.shortcut ?: entry.kind.label, color = colors.faint, fontSize = 11.sp, maxLines = 1)
+        entry.detail?.let { Text(it, color = colors.mutedForeground, fontSize = AmbType.callout, maxLines = 1) }
+        Text(entry.shortcut ?: entry.kind.label, color = colors.faint, fontSize = AmbType.caption, maxLines = 1)
     }
 }
