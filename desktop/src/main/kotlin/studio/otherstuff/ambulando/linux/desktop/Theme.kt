@@ -57,6 +57,8 @@ data class AmbColors(
     /** Unified Deck page and header surface, and its hairline (Mac `Amb.deckPage`, `Amb.deckDivider`). */
     val deckPage: Color,
     val deckDivider: Color,
+    /** The Deck's Daily briefing card (Mac `Amb.deckBriefing`). */
+    val deckBriefing: Color,
     /** Neutral fallback avatar fill and its initials (Mac `Amb.monogram`). */
     val monogram: Color,
     val monogramForeground: Color,
@@ -77,7 +79,7 @@ val LightAmbColors = AmbColors(
     warning = rgb(0x805400), warningBackground = rgb(0xFFF3D6),
     info = rgb(0x215C85), infoBackground = rgb(0xE8F1F9),
     link = rgb(0x0B5CC7), focusRing = rgb(0x6E56CF),
-    deckPage = rgb(0xFAFAFB), deckDivider = rgb(0xE6E6EA),
+    deckPage = rgb(0xFAFAFB), deckDivider = rgb(0xE6E6EA), deckBriefing = rgb(0xF2F2F5),
     monogram = rgb(0xE4E4E8), monogramForeground = rgb(0x3A3B40),
 )
 
@@ -94,7 +96,7 @@ val DarkAmbColors = AmbColors(
     warning = rgb(0xF3CF80), warningBackground = rgb(0x40331C),
     info = rgb(0xADD2F0), infoBackground = rgb(0x20384C),
     link = rgb(0x8CC4FF), focusRing = rgb(0xC6BBFF),
-    deckPage = rgb(0x0E0E10), deckDivider = rgb(0x242427),
+    deckPage = rgb(0x0E0E10), deckDivider = rgb(0x242427), deckBriefing = rgb(0x1D1D20),
     monogram = rgb(0x2A2B30), monogramForeground = rgb(0xD0D1D6),
 )
 

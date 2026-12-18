@@ -136,6 +136,57 @@ class LinuxSessionTest {
         assertFalse(vault.contains(nsec))
     }
 
+    @Test fun inboxPreviewsShowTheFirstLineAndMarkMoreText() {
+        assertEquals("## Build checklist…", LinuxSession.firstLine("## Build checklist\n@Ana the **native** pass\n1. Open"))
+        assertEquals("Ship it", LinuxSession.firstLine("\n  Ship it  \n\n"))
+        assertEquals("", LinuxSession.firstLine(""))
+    }
+
+    @Test fun theInboxListsConversationsFromTheLocalStoreAndFollowsNewMessages() {
+        val s = signedInAtGeneral()
+        val root = s.rootWithReplies()
+        val listed = s.await("inbox") { st -> st.inbox.loaded && st.inbox.rows.any { it.threadId == root.threadId } }
+        val row = listed.inbox.rows.first { it.threadId == root.threadId }
+        assertEquals(SampleIds.GENERAL, row.channelId)
+        assertTrue(row.replyCount > 0)
+        assertTrue(row.participants.isNotEmpty())
+        // Names come from the people directory; no key material is shown.
+        assertTrue(row.participants.none { it.startsWith("nsec") })
+        // Newest first.
+        assertEquals(listed.inbox.rows.map { it.latestAt }.sortedDescending(), listed.inbox.rows.map { it.latestAt })
+
+        tower.postAsMember(SampleIds.GENERAL, "Inbox follows this message")
+        s.await("new conversation in the inbox") { st -> st.inbox.rows.firstOrNull()?.let { "Inbox follows this message" in it.excerpt || "Inbox follows this message" in it.title } == true }
+    }
+
+    @Test fun conversationSearchCoversDownloadedHistoryAndEndsWithABlankQuery() {
+        val s = signedInAtGeneral()
+        tower.postAsMember(SampleIds.GENERAL, "Searchable pelican sentence")
+        s.await("posted") { st -> st.conversation.messages.any { it.body == "Searchable pelican sentence" } }
+        s.searchConversations("pelican")
+        val found = s.await("search result") { st -> st.inboxSearch?.let { it.query == "pelican" && it.loaded && it.rows.isNotEmpty() } == true }
+        assertNull(found.inboxSearch?.problem)
+        s.searchConversations("zzqx-no-such-words")
+        s.await("no matches") { st -> st.inboxSearch?.let { it.query == "zzqx-no-such-words" && it.loaded && it.rows.isEmpty() } == true }
+        s.searchConversations("")
+        s.await("search ended") { it.inboxSearch == null }
+    }
+
+    @Test fun openConversationThreadBringsTheChannelForwardWithTheThreadOverIt() {
+        val s = signedInAtGeneral()
+        val root = s.rootWithReplies()
+        s.openChannel(SampleIds.DESIGN)
+        s.await("design") { it.chat?.channelId == SampleIds.DESIGN }
+        s.openConversationThread(SampleIds.GENERAL, root.threadId)
+        val opened = s.await("thread over general") { st -> st.chat?.channelId == SampleIds.GENERAL && st.panel?.target?.threadId == root.threadId }
+        assertNull(opened.chat?.threadId, "the channel is in front; the thread is over it")
+        s.closeThreadPanel()
+        s.await("closed") { it.panel == null }
+        // A channel post without a thread opens its channel.
+        s.openConversationThread(SampleIds.DESIGN, null)
+        s.await("design again") { st -> st.chat?.channelId == SampleIds.DESIGN && st.panel == null }
+    }
+
     @Test fun sendGoesThroughTheOutboxToTheServerAndLiveMessagesArrive() {
         val s = signedInAtGeneral()
         s.updateDraft("Hello from Linux")

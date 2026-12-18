@@ -15,6 +15,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
@@ -50,6 +54,9 @@ import studio.otherstuff.ambulando.core.sample.SampleHosts
 import studio.otherstuff.ambulando.core.sample.SampleIds
 import studio.otherstuff.ambulando.core.sample.SampleTower
 import studio.otherstuff.ambulando.linux.core.BuildInfo
+import studio.otherstuff.ambulando.linux.core.agents.AgentsController
+import studio.otherstuff.ambulando.linux.core.agents.AgentsSource
+import studio.otherstuff.ambulando.linux.core.agents.AutopilotControlPlane
 import studio.otherstuff.ambulando.linux.core.DiagnosticsReport
 import studio.otherstuff.ambulando.linux.core.PaneSizing
 import studio.otherstuff.ambulando.linux.core.PreferencesLoad
@@ -72,7 +79,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The screens Pete compares with the Mac, rendered at the Mac capture sizes (1440 × 900 and a 900-wide half tile) in
+ * The screens Pete compares with the Mac, rendered at the Mac capture sizes (the 1280 × 820 main window and a 900-wide half tile) in
  * light and dark, over the real session and Android `core` against the in-process SampleTower. A throwaway key is
  * generated per run; no real account, workspace or message is used. With AMBULANDO_SCREENSHOT_DIR set each state is
  * saved as a PNG for the side-by-side review; without it the walk still runs as a test of the visible states.
@@ -135,6 +142,39 @@ class ParityScreensTest {
         }
     }
 
+    /**
+     * The renders carry the generated build metadata (from `ambulando.build` and Git), never a test constant, so a
+     * stale resource or a missed bump fails here instead of showing the wrong build in the evidence.
+     */
+    private val realBuild: BuildInfo = BuildInfo.load().also { info ->
+        assertTrue(info != BuildInfo.UNKNOWN, "generated build metadata is missing")
+        System.getProperty("ambulando.expectedBuild")?.toIntOrNull()?.let { expected ->
+            assertEquals(expected, info.build, "generated build metadata is stale")
+        }
+    }
+
+    /**
+     * The read-only Agents section over a synthetic Autopilot (example host, throwaway key), so the walk proves the
+     * sidebar still reaches the real Agents screen rather than a placeholder.
+     */
+    private val agents: AgentsController by lazy {
+        val installation = NostrKeys.npub(NostrKeys.publicKeyHex(ByteArray(32) { 0x22 }))!!
+        val id = AutopilotControlPlane.installationId(installation)!!
+        AgentsController(
+            session.state,
+            object : AgentsSource {
+                override suspend fun storedConnections(boundaryId: String) =
+                    listOf(AutopilotControlPlane.StoredConnection("conn-1", "Sample Autopilot", id, "https://autopilot.example", installation))
+                override suspend fun advertised(boundaryId: String) = emptyList<String>()
+                override suspend fun status(boundaryId: String, target: AutopilotControlPlane.Target.Endpoint) = AutopilotControlPlane.Status(
+                    target.origin.url, id, installation,
+                    listOf(AutopilotControlPlane.Agent("helper", installation, "Synthetic helper", "Answers questions", canInstruct = false)),
+                )
+            },
+            scope,
+        ).also { it.start() }
+    }
+
     private fun controller(theme: ThemePreference) = AppController(
         initial = PreferencesLoad(UiPreferences(theme = theme, lastRoute = "home")),
         store = object : PreferencesStore {
@@ -143,10 +183,11 @@ class ParityScreensTest {
         },
         scope = scope,
         io = Dispatchers.Unconfined,
-        build = BuildInfo("0.1.0", 6, "parity", dirty = false),
+        build = realBuild,
         readColorScheme = { ColorSchemeReading(SystemColorScheme.Light, "test") },
         gatherDiagnostics = { DiagnosticsReport(emptyList()) },
         session = session,
+        agents = agents,
     )
 
     private fun ComposeUiTest.show(controller: AppController, width: Dp, height: Dp) {
@@ -173,6 +214,15 @@ class ParityScreensTest {
         val image = captureToImage().toAwtImage()
         File(dir).mkdirs()
         ImageIO.write(image, "png", File(dir, "$name.png"))
+    }
+
+    private fun ComposeUiTest.assertShowsRealBuild() {
+        val builds = onAllNodesWithTag("sidebar-build").fetchSemanticsNodes()
+        assertTrue(builds.isNotEmpty(), "no build caption shown")
+        onAllNodesWithTag("sidebar-build").fetchSemanticsNodes().forEach { node ->
+            val text = node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString { it.text }
+            assertEquals("Build ${realBuild.build}", text)
+        }
     }
 
     private fun ComposeUiTest.exists(tag: String) = runCatching { onNodeWithTag(tag).assertExists() }.isSuccess
@@ -215,6 +265,7 @@ class ParityScreensTest {
         await("unlocked") { it.unlocked }
         waitForTag("connect-address")
         onNodeWithTag("sidebar").assertDoesNotExist()
+        assertShowsRealBuild()
         screenshot("04-connect-$suffix")
         session.connect(SampleHosts.ORIGIN)
         val listed = await("workspaces") { s -> s.connect is ConnectView.Connected && s.workspaces.any { it.workspaceId == SampleIds.STUDIO } }
@@ -223,10 +274,22 @@ class ParityScreensTest {
         session.openWorkspace(listed.workspaces.first { it.workspaceId == SampleIds.STUDIO }.id)
         await("navigation") { it.navigation.channel(SampleIds.GENERAL) != null }
 
-        // Signed in: sidebar, two-line header and Home.
+        // Signed in: sidebar, two-line header and the Deck (Mac Home). A sample member posts so Latest updates has
+        // something from the last five days; the rest of the sample workspace is older.
+        tower.postAsMember(SampleIds.GENERAL, "Can we review the launch checklist today?")
         waitForTag("sidebar")
+        waitForTag("deck")
         onNodeWithTag("location-bar").assertExists()
-        screenshot("06-home-$suffix")
+        waitUntil(timeoutMillis = 20_000) { session.state.value.inbox.rows.any { "launch checklist" in it.excerpt || "launch checklist" in it.title } }
+        val fresh = session.state.value.inbox.rows.first { "launch checklist" in it.excerpt || "launch checklist" in it.title }
+        waitForTag("deck-row-${fresh.id}")
+        screenshot("06-deck-$suffix")
+
+        // Chat opens at the conversation inbox.
+        onNodeWithTag("strip-chat").performClick()
+        waitForTag("chat-inbox-toolbar")
+        waitForTag("conversation-${fresh.id}")
+        screenshot("07-chat-inbox-$suffix")
 
         // A scope opened in the sidebar and a channel in Chat.
         val scopeId = session.state.value.navigation.channel(SampleIds.GENERAL)!!.scopeId
@@ -236,38 +299,72 @@ class ParityScreensTest {
         val shown = await("general with a thread") { s -> s.chat?.channelId == SampleIds.GENERAL && s.conversation.messages.any { it.replyCount > 0 } }
         waitForTag("message-list")
         onNodeWithTag("composer").performTextInput("A draft typed on Linux")
-        screenshot("07-chat-$suffix")
+        screenshot("08-channel-$suffix")
 
-        // The thread beside the conversation.
+        // The thread as the Mac modal over the window.
         val root = shown.conversation.messages.first { it.replyCount > 0 }
         onNodeWithTag("open-thread-${root.id}").performClick()
         waitForTag("thread-panel")
-        screenshot("08-thread-panel-$suffix")
+        waitForTag("panel-list")
+        // Mac controls Linux cannot use yet are present, disabled and say why.
+        for (tag in listOf("panel-composer-files", "panel-composer-mention", "thread-panel-pin", "panel-list-reaction-quick-${root.id}")) {
+            onNodeWithTag(tag).assertIsNotEnabled().assert(hasContentDescription("not available on Linux yet", substring = true))
+        }
+        screenshot("09-thread-modal-$suffix")
+        onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Escape) }
+        waitUntil(timeoutMillis = 5_000) { !exists("thread-panel") }
+
+        // New thread from the inbox: choose a channel, then the composer.
+        onNodeWithTag("strip-chat").performClick()
+        waitForTag("chat-inbox-new")
+        onNodeWithTag("chat-inbox-new").performClick()
+        waitForTag("new-thread")
+        screenshot("10-new-thread-choose-$suffix")
+        onNodeWithTag("new-thread-option-${SampleIds.GENERAL}").performClick()
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.GENERAL }
+        screenshot("11-new-thread-compose-$suffix")
+        onNodeWithTag("new-thread-cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists("new-thread") }
 
         // The command palette over the shell.
+        onNodeWithTag("chat-inbox-search").requestFocus()
         chord(listOf(Key.CtrlLeft, Key.K))
         waitForTag("palette")
         onNodeWithTag("palette-query").performTextInput("des")
-        screenshot("09-palette-$suffix")
+        screenshot("12-palette-$suffix")
         chord(listOf(Key.Escape))
 
-        // A section Linux does not have yet, Agents, and Settings.
+        // A section Linux does not have yet, a sidebar destination Linux does not have yet, then Settings.
         chord(listOf(Key.CtrlLeft, Key.Three))
-        waitForTag("section-status")
-        screenshot("10-tasks-unavailable-$suffix")
-        // The window handles shortcuts whatever has focus; the test host needs a focused node to receive keys.
-        onNodeWithTag("screen-title").requestFocus()
-        chord(listOf(Key.CtrlLeft, Key.Comma))
-        runCatching { waitUntil(timeoutMillis = 5_000) { controller.state.value.route == Route.Settings } }
-            .onFailure { throw AssertionError("route after Ctrl+, was ${controller.state.value.route}", it) }
-        waitForTag("settings")
-        screenshot("11-settings-$suffix")
+        runCatching { waitForTag("section-status") }
+            .onFailure { throw AssertionError("after Ctrl+3 the route was ${controller.state.value.route}", it) }
+        screenshot("13-tasks-unavailable-$suffix")
+        onNodeWithTag("sidebar-goals").performClick()
+        waitUntil(timeoutMillis = 5_000) { controller.state.value.route == Route.Place(studio.otherstuff.ambulando.linux.core.Destination.Goals) }
+        screenshot("14-goals-unavailable-$suffix")
+        // Agents stays the supported read-only section, reached from the sidebar.
+        onNodeWithTag("sidebar-agents").performClick()
+        waitForTag("agents-status")
+        onNodeWithText("Synthetic helper").assertExists()
+        screenshot("14b-agents-$suffix")
         onNodeWithTag("sidebar-workspace-menu").performClick()
         waitForTag("sidebar-lock")
-        screenshot("12-workspace-menu-$suffix")
-        // Choosing Settings from the menu closes it (Settings is already in front).
+        assertShowsRealBuild()
+        screenshot("15-workspace-menu-$suffix")
         onNodeWithTag("sidebar-settings").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodes(isRoot()).fetchSemanticsNodes().size == 1 }
+        runCatching { waitUntil(timeoutMillis = 5_000) { controller.state.value.route == Route.Settings } }
+            .onFailure { throw AssertionError("route after the Settings menu item was ${controller.state.value.route}", it) }
+        waitForTag("settings")
+        screenshot("16-settings-$suffix")
+        onNodeWithTag("window-close").performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists("settings") }
+        onNodeWithTag("screen-title").requestFocus()
+        chord(listOf(Key.CtrlLeft, Key.ShiftLeft, Key.D))
+        waitForTag("diagnostics-window")
+        screenshot("17-diagnostics-$suffix")
+        onNodeWithTag("window-close").performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists("diagnostics-window") }
         onNodeWithTag("screen-title").requestFocus()
 
         // Lock: the full-window lock screen replaces everything.
@@ -275,14 +372,15 @@ class ParityScreensTest {
         await("locked") { it.identity is IdentityView.Locked }
         waitForTag("unlock-pin")
         onNodeWithTag("sidebar").assertDoesNotExist()
-        screenshot("13-locked-$suffix")
+        screenshot("18-locked-$suffix")
         onNodeWithTag("unlock-pin").performTextInput("1111")
         onNodeWithTag("unlock-submit").performClick()
         waitForTag("session-notice")
-        screenshot("14-locked-wrong-pin-$suffix")
+        screenshot("19-locked-wrong-pin-$suffix")
     }
 
-    @Test fun lightAtTheMacWindowSize() = walk(ThemePreference.Light, 1440, 900)
-    @Test fun darkAtTheMacWindowSize() = walk(ThemePreference.Dark, 1440, 900)
+    @Test fun lightAtTheMacWindowSize() = walk(ThemePreference.Light, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+    @Test fun darkAtTheMacWindowSize() = walk(ThemePreference.Dark, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
     @Test fun lightAtAHalfTile() = walk(ThemePreference.Light, 900, 820)
+    @Test fun darkAtAHalfTile() = walk(ThemePreference.Dark, 900, 820)
 }

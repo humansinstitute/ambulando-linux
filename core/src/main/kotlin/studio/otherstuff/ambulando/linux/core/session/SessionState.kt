@@ -34,6 +34,12 @@ data class SessionState(
     val tabs: List<TabView> = emptyList(),
     /** The thread open beside the channel in front (contextual thread panel), with its own messages and draft. */
     val panel: ThreadPanelView? = null,
+    /** Every conversation of the workspace in front, newest first (Mac Chat inbox and Deck's Latest updates). */
+    val inbox: InboxView = InboxView(),
+    /** A full-text search of the downloaded conversations, while the Chat inbox has a query. */
+    val inboxSearch: InboxSearchView? = null,
+    /** The account's own display name in the workspace in front, when the workspace knows it. */
+    val viewerName: String? = null,
 ) {
     val unlocked: Boolean get() = identity is IdentityView.Unlocked
     val activeWorkspace: WorkspaceView? get() = workspaces.firstOrNull { it.id == activeWorkspaceId }
@@ -154,4 +160,38 @@ data class ThreadPanelView(
     val conversation: ConversationView = ConversationView(),
     /** The panel composer's text, kept as the thread's own durable draft. */
     val draft: String = "",
+)
+
+/** The conversation inbox of the workspace in front, read from the local store. */
+data class InboxView(
+    /** True once the local store has answered for the workspace in front (it may still be empty). */
+    val loaded: Boolean = false,
+    val rows: List<ConversationSummaryView> = emptyList(),
+)
+
+/** One conversation card: a thread (or a standalone channel message, [threadId] null) and its latest activity. */
+data class ConversationSummaryView(
+    val id: String,
+    /** Null for a channel message that has not started a thread; it opens in its channel. */
+    val threadId: String?,
+    val channelId: String,
+    val channelLabel: String,
+    val directMessage: Boolean,
+    val title: String,
+    /** Display names of the people in it, oldest first, at most a few. */
+    val participants: List<String>,
+    val replyCount: Int,
+    val excerpt: String,
+    /** ISO-8601 time of the latest message. */
+    val latestAt: String,
+    val unread: Boolean,
+    val mine: Boolean,
+)
+
+/** Results of a search of the downloaded conversations. [problem] explains a query that cannot be searched. */
+data class InboxSearchView(
+    val query: String,
+    val loaded: Boolean = false,
+    val rows: List<ConversationSummaryView> = emptyList(),
+    val problem: String? = null,
 )

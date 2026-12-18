@@ -166,6 +166,11 @@ class ChatUiTest {
         waitForTag("open-workspace-${SampleIds.STUDIO}")
         onNodeWithTag("open-workspace-${SampleIds.STUDIO}").performClick()
 
+        // The workspace opens on its Deck (Mac Home): greeting, private briefing card and Latest updates.
+        waitForTag("deck")
+        onNodeWithTag("deck-latest").assertExists()
+        onNodeWithTag("home-briefing").assertExists()
+
         // Channels appear in the sidebar from the workspace's own partition.
         // Scopes start closed, as on the Mac: open the one holding #general, then choose the channel.
         waitUntil(timeoutMillis = 20_000) { session.state.value.navigation.channel(SampleIds.GENERAL) != null }
@@ -188,6 +193,23 @@ class ChatUiTest {
         // Someone else posts: it arrives over the event stream and is shown.
         tower.postAsMember(SampleIds.GENERAL, "Hello Linux, from Ana")
         waitForText("Hello Linux, from Ana")
+
+        // Choosing the Chat tab again returns to its root, the conversation inbox, which lists the conversation.
+        onNodeWithTag("strip-chat").performClick()
+        waitForTag("chat-inbox-toolbar")
+        waitForText("Hello Linux, from Ana")
+
+        // New thread: choose #general, write the first message and send; it is posted and the channel shows it.
+        onNodeWithTag("chat-inbox-new").performClick()
+        waitForTag("new-thread")
+        onNodeWithTag("new-thread-option-${SampleIds.GENERAL}").performClick()
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.GENERAL }
+        onNodeWithTag("new-thread-composer").performTextInput("A new thread from Linux")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.draft == "A new thread from Linux" }
+        onNodeWithTag("new-thread-composer").performKeyInput { pressKey(Key.Enter) }
+        waitUntil(timeoutMillis = 20_000) { "A new thread from Linux" in tower.messageBodies(SampleIds.STUDIO) }
+        onNodeWithTag("new-thread").assertDoesNotExist()
+        waitForTag("message-list")
 
         // Ctrl+Shift+L locks; the unlock screen replaces the content.
         onNodeWithTag("composer").performKeyInput {

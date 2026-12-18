@@ -72,6 +72,17 @@ class AppController(
 
     private val pendingSaves = Channel<UiPreferences>(Channel.CONFLATED)
 
+    /**
+     * Chat's place (Mac section memory): true shows the conversation inbox, false the channel in front. Choosing a
+     * channel moves into it; choosing the Chat tab while Chat is shown goes back to the inbox.
+     */
+    private val _chatAtRoot = MutableStateFlow(true)
+    val chatAtRoot: StateFlow<Boolean> = _chatAtRoot.asStateFlow()
+
+    /** The Mac "New thread" modal is open (choose a channel, then write the first message). */
+    private val _newThread = MutableStateFlow(false)
+    val newThread: StateFlow<Boolean> = _newThread.asStateFlow()
+
     init {
         scope.launch(io) {
             for (preferences in pendingSaves) {
@@ -89,7 +100,69 @@ class AppController(
      */
     fun openChannel(channelId: String) {
         session?.openChannel(channelId)
-        dispatch(ShellCommand.Open(Route.Section(studio.otherstuff.ambulando.linux.core.AppSection.Chat)))
+        _chatAtRoot.value = false
+        dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+    }
+
+    /**
+     * Opens a conversation card from the Chat inbox or the Deck: a thread opens over the window as the Mac's thread
+     * modal, with its channel in front behind it; a channel message that has not started a thread opens its channel.
+     */
+    fun openConversation(channelId: String, threadId: String?) {
+        val account = session ?: return
+        account.openConversationThread(channelId, threadId)
+        if (threadId == null) {
+            _chatAtRoot.value = false
+            dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+        } else if (_state.value.preferences.panelCollapsed) {
+            dispatch(ShellCommand.TogglePanel)
+        }
+    }
+
+    /** A section tab: choosing Chat while Chat is shown returns to its inbox (Mac: the selected tab pops to its root). */
+    fun selectSection(section: AppSection) {
+        if (section == AppSection.Chat && _state.value.route == Route.Section(AppSection.Chat)) _chatAtRoot.value = true
+        // The Deck is the workspace Home (Mac unified Deck).
+        if (section == AppSection.Deck) dispatch(ShellCommand.Home) else dispatch(ShellCommand.Open(Route.Section(section)))
+    }
+
+    /** The thread modal is on screen: a thread is open for the channel in front and has not been hidden (Ctrl+Backslash). */
+    fun threadModalShown(session: SessionState = sessionState.value): Boolean =
+        session.unlocked && session.panel != null && !_state.value.preferences.panelCollapsed
+
+    fun closeThreadModal() { session?.closeThreadPanel() }
+
+    /** Shows the channel view of Chat (the conversation in front), as after resuming a conversation. */
+    fun showChannel() {
+        _chatAtRoot.value = false
+        dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+    }
+
+    /** Moves the thread in the modal into a conversation tab of its own, in front of Chat. */
+    fun openThreadInTab() {
+        val account = session ?: return
+        account.openPanelThreadInTab()
+        _chatAtRoot.value = false
+        dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+    }
+
+    fun openNewThread() { if (sessionState.value.unlocked && sessionState.value.activeWorkspace != null) _newThread.value = true }
+    fun closeNewThread() { _newThread.value = false }
+
+    /**
+     * Escape: closes the top-most overlay (palette, new thread, thread, Settings or Diagnostics). Returns false when
+     * there is none, so the focused control keeps the key.
+     */
+    fun dismissTop(): Boolean {
+        val state = _state.value
+        when {
+            state.palette != null || state.compactSidebarOpen -> dispatch(ShellCommand.CloseOverlays)
+            _newThread.value -> closeNewThread()
+            threadModalShown() -> closeThreadModal()
+            state.route == Route.Settings || state.route == Route.Diagnostics -> dispatch(ShellCommand.Back)
+            else -> return false
+        }
+        return true
     }
 
     /**
@@ -98,7 +171,6 @@ class AppController(
      * the ones that change what is shown bring Chat to the front.
      */
     fun dispatch(command: ShellCommand) {
-        val chatShown = _state.value.route == Route.Section(AppSection.Chat)
         // The palette is modal: window-level tab shortcuts must not change the tabs behind it.
         if (_state.value.palette != null && command.actsOnTabs()) return
         when (command) {
@@ -110,8 +182,8 @@ class AppController(
             ShellCommand.PreviousTab -> { session?.previousTab(); showChat(); return }
             is ShellCommand.SelectTab -> { session?.selectTabNumber(command.number); showChat(); return }
             // Closing and moving act on the tab strip only while it is on screen.
-            ShellCommand.CloseTab -> { if (chatShown) session?.closeTab(); return }
-            is ShellCommand.MoveTab -> { if (chatShown) session?.moveTab(command.delta); return }
+            ShellCommand.CloseTab -> { if (chatInFront()) session?.closeTab(); return }
+            is ShellCommand.MoveTab -> { if (chatInFront()) session?.moveTab(command.delta); return }
             // Nothing to collapse without a thread open beside the conversation.
             ShellCommand.TogglePanel -> if (sessionState.value.panel == null) return
             is ShellCommand.OpenPalette -> if (!paletteAllowed()) return
@@ -136,8 +208,14 @@ class AppController(
         return session == null || (identity !is IdentityView.Locked && identity !is IdentityView.Unavailable && identity !is IdentityView.Loading)
     }
 
+    /** The channel view of Chat is on screen (not its inbox, and not another section). */
+    private fun chatInFront(): Boolean = _state.value.route == Route.Section(AppSection.Chat) && !_chatAtRoot.value && sessionState.value.chat != null
+
     private fun showChat() {
-        if (sessionState.value.tabs.isNotEmpty()) dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+        if (sessionState.value.tabs.isNotEmpty()) {
+            _chatAtRoot.value = false
+            dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
+        }
     }
 
     /** Performs a palette choice. The palette closes first, so focus returns to the window. */
@@ -148,10 +226,12 @@ class AppController(
             is PaletteAction.Shell -> dispatch(action.command)
             is PaletteAction.OpenChannel -> {
                 session?.openChannel(action.channelId, newTab)
+                _chatAtRoot.value = false
                 dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
             }
             is PaletteAction.SelectTab -> {
                 session?.selectTab(action.key)
+                _chatAtRoot.value = false
                 dispatch(ShellCommand.Open(Route.Section(AppSection.Chat)))
             }
             is PaletteAction.OpenWorkspace -> session?.openWorkspace(action.boundaryId)

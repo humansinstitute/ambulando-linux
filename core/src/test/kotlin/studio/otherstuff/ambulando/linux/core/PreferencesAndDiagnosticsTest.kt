@@ -16,6 +16,18 @@ class PreferencesAndDiagnosticsTest {
         assertEquals(TextScale.maxStep, decoded.textScaleStep)
     }
 
+    @Test
+    fun sidebarDestinationsRoundTripAsSavedRoutes() {
+        Destination.entries.forEach { destination ->
+            val route = Route.Place(destination)
+            assertEquals(route, Route.fromStorageKey(route.storageKey))
+        }
+        assertEquals("place:manage-scopes", Route.Place(Destination.ManageScopes).storageKey)
+        assertEquals(null, Route.fromStorageKey("place:no-such-place"))
+        assertEquals(Route.Place(Destination.Goals), ShellState.restore(UiPreferences(lastRoute = "place:goals")).route)
+        assertEquals(listOf(Destination.ChiefOfStaff, Destination.NoteToSelf, Destination.Topics), Destination.entries.filter { it.solo })
+    }
+
     private val platform = PlatformFacts(
         osName = "Linux", osVersion = "6.12", architecture = "amd64", javaVersion = "21.0.5", javaVendor = "Arch Linux",
         distribution = "Arch Linux", target = TargetKind.Omarchy, sessionType = "wayland", desktop = "Hyprland", compositor = "Hyprland",

@@ -85,8 +85,16 @@ private val controlShape = RoundedCornerShape(AmbMetrics.radiusControl)
 @Composable
 internal fun Modifier.focusOutline(focused: Boolean, shape: androidx.compose.ui.graphics.Shape = controlShape): Modifier {
     val colors = LocalAmbColors.current
-    return border(2.dp, if (focused) colors.focusRing else Color.Transparent, shape)
+    val visible = focused && LocalFocusVisible.current
+    return border(2.dp, if (visible) colors.focusRing else Color.Transparent, shape)
 }
+
+/**
+ * Whether keyboard focus should be drawn: true after keyboard navigation, false after a pointer press (the app
+ * root provides it from [FocusRegions.keyboardModality]). Defaults to true so a control used on its own still
+ * shows its focus.
+ */
+val LocalFocusVisible = androidx.compose.runtime.compositionLocalOf { true }
 
 enum class AmbButtonKind { Primary, Secondary, Destructive, Ghost }
 
@@ -105,6 +113,8 @@ fun AmbButton(
     compact: Boolean = false,
     description: String? = null,
     icon: ImageVector? = null,
+    /** The Mac's 44 pt form button (identity, lock and connect screens). */
+    large: Boolean = false,
 ) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
@@ -122,7 +132,7 @@ fun AmbButton(
     Row(
         modifier
             .let { if (fill) it.fillMaxWidth() else it }
-            .heightIn(min = if (compact) 26.dp else AmbMetrics.controlHeight)
+            .heightIn(min = if (compact) 26.dp else if (large) 44.dp else AmbMetrics.controlHeight)
             .background(background, controlShape)
             .let { if (kind == AmbButtonKind.Secondary || kind == AmbButtonKind.Destructive) it.border(1.dp, colors.borderStrong.copy(alpha = alpha), controlShape) else it }
             .focusOutline(focused)
@@ -138,7 +148,7 @@ fun AmbButton(
             text,
             color = foreground.copy(alpha = foreground.alpha * alpha),
             fontSize = if (compact) AmbType.callout else AmbType.body,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (large) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -199,6 +209,15 @@ fun AmbTextField(
     leading: (@Composable () -> Unit)? = null,
     /** Enter (without Shift) in a single-line field. */
     onSubmit: (() -> Unit)? = null,
+    /** A resting hairline (Mac channel search); none by default. */
+    outline: Color? = null,
+    /**
+     * The Mac identity and connect form field: a muted 10 dp well holding a slim bordered input (AppKit's text field
+     * inside the `muted` pad), about 42 dp tall.
+     */
+    well: Boolean = false,
+    /** Horizontal padding inside the field. */
+    horizontalPadding: Dp = 10.dp,
 ) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
@@ -229,19 +248,38 @@ fun AmbTextField(
             }
             .semantics { contentDescription = placeholder },
         decorationBox = { inner ->
+            val ring = focused && LocalFocusVisible.current
+            if (well) {
+                Box(Modifier.heightIn(min = minHeight).background(colors.muted, shape).padding(10.dp), contentAlignment = Alignment.CenterStart) {
+                    val innerShape = RoundedCornerShape(3.dp)
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 22.dp)
+                            .background(colors.background, innerShape)
+                            .border(1.dp, if (ring) colors.focusRing else colors.borderStrong, innerShape)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
+                    ) {
+                        if (value.isEmpty()) {
+                            Text(placeholder, style = style.copy(color = colors.faint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        inner()
+                    }
+                }
+                return@BasicTextField
+            }
             Row(
                 Modifier
                     .heightIn(min = minHeight)
                     .background(colors.muted, shape)
-                    .border(1.dp, if (focused) colors.primary else colors.border, shape)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .border(1.dp, if (ring) colors.focusRing else outline ?: Color.Transparent, shape)
+                    .padding(horizontal = horizontalPadding, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 leading?.invoke()
                 Box(Modifier.weight(1f), contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart) {
                     if (value.isEmpty()) {
-                        Text(placeholder, style = style.copy(color = colors.faint, fontFamily = AmbFonts.sans), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(placeholder, style = style.copy(color = colors.faint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     inner()
                 }
@@ -267,6 +305,13 @@ fun SidebarRow(
     leadingText: String? = null,
     indent: Dp = 0.dp,
     weight: FontWeight? = null,
+    /** Body-size label (Mac "Manage scopes" and "Directory"), larger than the shortcut rows. */
+    large: Boolean = false,
+    /** A small muted glyph (Mac disclosure chevrons) instead of the 16 dp ink icon. */
+    smallIcon: Boolean = false,
+    /** Overrides the label size and colour (Mac scope headings: footnote, muted). */
+    labelSize: TextUnit? = null,
+    labelColor: Color? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = LocalAmbColors.current
@@ -279,7 +324,7 @@ fun SidebarRow(
             .fillMaxWidth()
             .heightIn(min = AmbMetrics.stripHeight)
             .background(if (selected) colors.selectedFill else if (hovered) colors.muted else Color.Transparent, controlShape)
-            .border(2.dp, if (focused) colors.foreground else Color.Transparent, controlShape)
+            .focusOutline(focused, controlShape)
             .hoverable(interaction)
             .selectable(selected = selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = description }
@@ -289,7 +334,7 @@ fun SidebarRow(
     ) {
         if (icon != null) {
             Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(16.dp), tint = colors.foreground)
+                Icon(icon, null, Modifier.size(if (smallIcon) 14.dp else 16.dp), tint = if (smallIcon) colors.mutedForeground else colors.foreground)
             }
         } else if (leadingText != null) {
             Text(leadingText, Modifier.width(14.dp), color = colors.mutedForeground, fontSize = AmbType.subheadline)
@@ -297,8 +342,8 @@ fun SidebarRow(
         Text(
             label,
             Modifier.weight(1f),
-            color = if (selected) colors.foreground else if (leadingText != null && !unread) colors.mutedForeground else colors.foreground,
-            fontSize = AmbType.subheadline,
+            color = labelColor ?: if (selected) colors.foreground else if (leadingText != null && !unread) colors.mutedForeground else colors.foreground,
+            fontSize = labelSize ?: if (large) AmbType.body else AmbType.subheadline,
             fontWeight = weight ?: if (selected || unread) FontWeight.Bold else if (leadingText != null) FontWeight.Normal else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -368,7 +413,7 @@ fun NavItem(
 
 /** A screen heading. It takes focus when F6 moves into the content area. */
 @Composable
-fun ScreenTitle(text: String, focusRequester: FocusRequester, modifier: Modifier = Modifier, size: TextUnit = AmbType.title2) {
+fun ScreenTitle(text: String, focusRequester: FocusRequester, modifier: Modifier = Modifier, size: TextUnit = AmbType.title2, weight: FontWeight = FontWeight.SemiBold) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -381,7 +426,7 @@ fun ScreenTitle(text: String, focusRequester: FocusRequester, modifier: Modifier
             .semantics { heading() }
             .padding(2.dp),
         fontSize = size,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = weight,
         color = colors.foreground,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
@@ -395,17 +440,16 @@ fun ScreenTitle(text: String, focusRequester: FocusRequester, modifier: Modifier
 @Composable
 fun PageHeader(title: String, focusRequester: FocusRequester, modifier: Modifier = Modifier, actions: (@Composable RowScope.() -> Unit)? = null) {
     val colors = LocalAmbColors.current
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ScreenTitle(title, focusRequester, Modifier.weight(1f, fill = false).testTag("screen-title"))
-            Spacer(Modifier.weight(1f))
-            actions?.invoke(this)
-        }
-        HorizontalDivider(color = colors.border)
+    // Mac pages put their title in the content ("Good morning, …"), with no second band or hairline under the
+    // header's single divider.
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 32.dp, end = 32.dp, top = 22.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ScreenTitle(title, focusRequester, Modifier.weight(1f, fill = false).testTag("screen-title"))
+        Spacer(Modifier.weight(1f))
+        actions?.invoke(this)
     }
 }
 
@@ -526,7 +570,7 @@ internal fun initials(label: String): String {
 
 /** The Mac's `ContentUnavailableView`: a large muted glyph, a title and a description, centred. */
 @Composable
-fun EmptyState(icon: ImageVector, title: String, description: String, modifier: Modifier = Modifier, titleTag: String? = null, content: (@Composable ColumnScope.() -> Unit)? = null) {
+fun EmptyState(icon: ImageVector, title: String, description: String, modifier: Modifier = Modifier, titleTag: String? = null, focusRequester: FocusRequester? = null, content: (@Composable ColumnScope.() -> Unit)? = null) {
     val colors = LocalAmbColors.current
     Column(
         modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
@@ -534,7 +578,12 @@ fun EmptyState(icon: ImageVector, title: String, description: String, modifier: 
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, null, Modifier.size(40.dp), tint = colors.mutedForeground)
-        Text(title, Modifier.let { if (titleTag != null) it.testTag(titleTag) else it }, color = colors.foreground, fontSize = AmbType.title2, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        if (focusRequester != null) {
+            // The page's heading: F6 into the content lands here.
+            ScreenTitle(title, focusRequester, Modifier.let { if (titleTag != null) it.testTag(titleTag) else it }, size = AmbType.title2)
+        } else {
+            Text(title, Modifier.let { if (titleTag != null) it.testTag(titleTag) else it }, color = colors.foreground, fontSize = AmbType.title2, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
         Text(description, Modifier.widthIn(max = 420.dp), color = colors.mutedForeground, fontSize = AmbType.body, textAlign = TextAlign.Center)
         content?.invoke(this)
     }

@@ -24,6 +24,10 @@ dependencies {
 tasks.test {
     // Compose UI tests render offscreen; they need no display or session bus.
     systemProperty("java.awt.headless", "true")
+    // The parity renders show the real generated build metadata; the walk checks it against the single source.
+    val expectedBuild = providers.gradleProperty("ambulando.build")
+    inputs.property("ambulando.build", expectedBuild)
+    systemProperty("ambulando.expectedBuild", expectedBuild.get())
 }
 
 val mainClassName = "studio.otherstuff.ambulando.linux.desktop.MainKt"

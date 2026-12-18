@@ -89,6 +89,8 @@ class CommandPaletteTest {
         assertEquals("Lock", CommandPalette.filter(entries, "lock").first().title)
         assertTrue(CommandPalette.filter(entries, "dgn").any { it.title == "#design" }, "subsequence")
         assertTrue(CommandPalette.filter(entries, "zzzz").isEmpty())
+        // A scattered match from a word start ranks above one that starts mid-word.
+        assertTrue(CommandPalette.score("deploys", "des")!! > CommandPalette.score("hide sidebar", "des")!!)
         assertEquals(entries.take(CommandPalette.MAX_RESULTS), CommandPalette.filter(entries, "  "))
     }
 }

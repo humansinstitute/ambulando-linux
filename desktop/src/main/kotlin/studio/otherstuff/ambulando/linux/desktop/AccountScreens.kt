@@ -37,12 +37,15 @@ import java.awt.datatransfer.StringSelection
  * `Views/ConnectView.swift`): the brand header above one card, fields on the muted fill, a full-width primary button.
  */
 
+/** Mac identity form wells are about 42 pt tall. */
+private val FORM_FIELD_HEIGHT = 42.dp
+
 private const val MOTTO = "Solvitur ambulando — it is solved by walking."
 
 @Composable
 private fun Muted(text: String, modifier: Modifier = Modifier, center: Boolean = false) {
     Text(
-        text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = AmbType.footnote * 1.2f,
+        text, modifier, color = LocalAmbColors.current.mutedForeground, fontSize = AmbType.footnote,
         textAlign = if (center) TextAlign.Center else TextAlign.Start,
     )
 }
@@ -89,13 +92,14 @@ fun ImportIdentityScreen(state: SessionState, session: LinuxSession, focus: Focu
                 if (keyringDown != null) {
                     NoticeBox("The desktop keyring is not available: ${keyringDown.reason} Ambulando does not store keys anywhere else. Start GNOME Keyring or another Secret Service provider, then try again.", NoticeTone.Warning, Modifier.testTag("keyring-unavailable"))
                 }
+                AmbTextField(nsec, { nsec = it }, "nsec1…", Modifier.fillMaxWidth().testTag("identity-nsec"), secret = true, monospace = true, focusRequester = first, onSubmit = submit, minHeight = FORM_FIELD_HEIGHT, well = true)
+                AmbTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, "PIN (4–12 digits)", Modifier.fillMaxWidth().testTag("identity-pin"), secret = true, numeric = true, onSubmit = submit, minHeight = FORM_FIELD_HEIGHT, well = true)
+                AmbTextField(confirm, { confirm = it.filter(Char::isDigit).take(12) }, "Confirm PIN", Modifier.fillMaxWidth().testTag("identity-confirm"), secret = true, numeric = true, onSubmit = submit, minHeight = FORM_FIELD_HEIGHT, well = true)
+                // Mac `ImportIdentityView`: the error sits after the fields, just above the button.
                 Notice(state, session)
-                AmbTextField(nsec, { nsec = it }, "nsec1…", Modifier.fillMaxWidth().testTag("identity-nsec"), secret = true, monospace = true, focusRequester = first, onSubmit = submit)
-                AmbTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, "PIN (4–12 digits)", Modifier.fillMaxWidth().testTag("identity-pin"), secret = true, numeric = true, onSubmit = submit)
-                AmbTextField(confirm, { confirm = it.filter(Char::isDigit).take(12) }, "Confirm PIN", Modifier.fillMaxWidth().testTag("identity-confirm"), secret = true, numeric = true, onSubmit = submit)
                 AmbButton(
                     if (state.working) "Importing…" else "Import and encrypt", submit, Modifier.testTag("identity-import"),
-                    kind = AmbButtonKind.Primary, enabled = ready, fill = true,
+                    kind = AmbButtonKind.Primary, enabled = ready, fill = true, large = true,
                 )
                 Muted("Creating a new identity and importing an encrypted backup (ncryptsec) are not available on Linux yet.")
             }
@@ -114,7 +118,7 @@ fun UnlockScreen(identity: IdentityView.Locked, state: SessionState, session: Li
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
     val unlock = { if (!state.working && pin.length >= 4) { session.unlock(pin); pin = "" } }
-    Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PassageMark(88.dp)
             Text("Ambulando", color = colors.foreground, fontSize = AmbType.largeTitle, fontWeight = FontWeight.SemiBold)
@@ -129,7 +133,7 @@ fun UnlockScreen(identity: IdentityView.Locked, state: SessionState, session: Li
             Notice(state, session)
             AmbButton(
                 if (state.working) "Unlocking…" else "Unlock", unlock, Modifier.testTag("unlock-submit"),
-                kind = AmbButtonKind.Primary, enabled = !state.working && pin.length >= 4, fill = true,
+                kind = AmbButtonKind.Primary, enabled = !state.working && pin.length >= 4, fill = true, large = true,
             )
             Muted("Enter your PIN to open your workspaces. Ambulando stays unlocked on this computer until you choose Lock (Ctrl+Shift+L).", center = true)
         }
@@ -166,11 +170,11 @@ fun AddWorkspaceScreen(state: SessionState, session: LinuxSession, focus: FocusR
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         if (onboarding) {
             val npub = (state.identity as? IdentityView.Unlocked)?.npub
-            BrandHeader(npub?.let { LinuxSession.shortNpub(it) } ?: MOTTO, Modifier.padding(top = 32.dp))
+            BrandHeader(npub?.let { "Signed in as ${LinuxSession.shortNpub(it)}" } ?: MOTTO, Modifier.padding(top = 32.dp))
         }
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ScreenTitle(if (onboarding) "Connect to your NStack" else "Add a workspace", focus.content, Modifier.testTag("screen-title"))
+                ScreenTitle("Add a workspace", focus.content, Modifier.testTag("screen-title"))
                 Notice(state, session)
                 when (val connect = state.connect) {
                     is ConnectView.Checking -> Body("Checking ${LinuxSession.serverName(connect.origin)}…", Modifier.testTag("connect-checking"))
@@ -189,11 +193,11 @@ fun AddWorkspaceScreen(state: SessionState, session: LinuxSession, focus: FocusR
                     else -> {
                         Muted("Enter the address of your NStack. Your account must already have access to a workspace there.")
                         val go = { if (!state.working && address.isNotBlank()) session.connect(address) }
-                        AmbTextField(address, { address = it.trim() }, "https://your-nstack.example", Modifier.fillMaxWidth().testTag("connect-address"), onSubmit = go)
+                        AmbTextField(address, { address = it.trim() }, "https://your-nstack.example", Modifier.fillMaxWidth().testTag("connect-address"), onSubmit = go, minHeight = FORM_FIELD_HEIGHT, well = true)
                         (state.connect as? ConnectView.Failed)?.let { failed ->
                             NoticeBox("Could not connect to ${LinuxSession.serverName(failed.origin)}: ${failed.message}", NoticeTone.Warning, Modifier.testTag("connect-failed"))
                         }
-                        AmbButton("Continue", go, Modifier.testTag("connect-continue"), kind = AmbButtonKind.Primary, enabled = !state.working && address.isNotBlank(), fill = true)
+                        AmbButton("Continue", go, Modifier.testTag("connect-continue"), kind = AmbButtonKind.Primary, enabled = !state.working && address.isNotBlank(), fill = true, large = true)
                         Muted("Connection codes, QR images and FIPS routes are not supported on Linux yet.")
                     }
                 }

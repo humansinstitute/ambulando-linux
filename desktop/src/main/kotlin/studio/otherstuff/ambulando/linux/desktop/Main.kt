@@ -4,7 +4,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +140,8 @@ fun main(args: Array<String>) {
             },
             title = "Ambulando",
             icon = icon,
+            // The Mac's default window size; the window manager may tile or resize it.
+            state = rememberWindowState(size = DpSize(DEFAULT_WINDOW_WIDTH.dp, DEFAULT_WINDOW_HEIGHT.dp)),
             onPreviewKeyEvent = { handleShellKey(it, controller, focus) },
         ) {
             // A floor that keeps the compact layout usable; the window manager decides the actual size.
@@ -145,3 +150,7 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+/** The Mac main window's default size, used for the first window and for review captures. */
+const val DEFAULT_WINDOW_WIDTH = 1280
+const val DEFAULT_WINDOW_HEIGHT = 820

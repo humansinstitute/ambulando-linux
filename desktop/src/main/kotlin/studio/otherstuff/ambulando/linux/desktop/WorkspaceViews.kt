@@ -80,9 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import studio.otherstuff.ambulando.linux.core.PanePlan
 import studio.otherstuff.ambulando.linux.core.PaneSizing
-import studio.otherstuff.ambulando.linux.core.PanelMode
 import studio.otherstuff.ambulando.linux.core.ShellCommand
 import studio.otherstuff.ambulando.linux.core.ShellState
 import studio.otherstuff.ambulando.linux.core.palette.CommandPalette
@@ -90,7 +88,6 @@ import studio.otherstuff.ambulando.linux.core.palette.PaletteEntry
 import studio.otherstuff.ambulando.linux.core.session.LinuxSession
 import studio.otherstuff.ambulando.linux.core.session.SessionState
 import studio.otherstuff.ambulando.linux.core.session.TabView
-import studio.otherstuff.ambulando.linux.core.session.ThreadPanelView
 import java.awt.Cursor
 
 /**
@@ -141,37 +138,19 @@ fun ResizeHandle(width: Float, grow: Int, description: String, tag: String, onRe
 }
 
 /**
- * The Chat section of the desktop workspace: conversation tabs, the
- * conversation in front and the thread panel beside it (or over it when the
- * window is too narrow for both).
+ * The channel view of Chat: the conversation in front, with the Linux conversation tabs above it once more than one
+ * is open (Mac has a single conversation per window; tabs are a Linux addition, also reached with Ctrl+T, Ctrl+Tab
+ * and Alt+number). A thread never sits beside it: it opens as the thread modal over the window.
  */
 @Composable
-fun ChatWorkspace(shell: ShellState, plan: PanePlan, state: SessionState, session: LinuxSession, controller: AppController, focus: FocusRegions, modifier: Modifier) {
+fun ChatWorkspace(shell: ShellState, state: SessionState, session: LinuxSession, controller: AppController, focus: FocusRegions, modifier: Modifier) {
     val colors = LocalAmbColors.current
-    val panel = state.panel
-    SideEffect { focus.panelShown = plan.panel != PanelMode.Hidden }
     Column(modifier) {
-        if (state.tabs.isNotEmpty()) {
+        if (state.tabs.size > 1) {
             TabStrip(state.tabs, session, controller)
             HorizontalDivider(color = colors.border)
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Row(Modifier.fillMaxSize()) {
-                ChatScreen(
-                    state, session, focus, Modifier.weight(1f).fillMaxHeight(),
-                    onShowPanel = if (panel != null && shell.preferences.panelCollapsed) ({ controller.dispatch(ShellCommand.TogglePanel) }) else null,
-                )
-                if (plan.panel == PanelMode.Beside && panel != null) {
-                    ResizeHandle(plan.panelWidth, grow = -1, description = "Resize thread panel", tag = "panel-divider") {
-                        controller.dispatch(ShellCommand.ResizePanel(it))
-                    }
-                    ThreadPanel(panel, state.unlocked, overlay = false, session, controller, focus, Modifier.width(plan.panelWidth.dp).fillMaxHeight())
-                }
-            }
-            if (plan.panel == PanelMode.Overlay && panel != null) {
-                ThreadPanel(panel, state.unlocked, overlay = true, session, controller, focus, Modifier.fillMaxSize())
-            }
-        }
+        ChatScreen(state, session, controller, focus, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -208,10 +187,10 @@ private fun ConversationTab(tab: TabView, index: Int, session: LinuxSession) {
         Modifier.heightIn(min = 30.dp)
             .background(if (tab.active) colors.background else if (hovered) colors.hoverFill else Color.Transparent, shape)
             .border(1.dp, if (tab.active) colors.border else Color.Transparent, shape)
-            .border(2.dp, if (focused) colors.focusRing else Color.Transparent, shape)
+            .focusOutline(focused, shape)
             .hoverable(interaction)
             .selectable(selected = tab.active, interactionSource = interaction, indication = null, role = Role.Tab) { session.selectTab(tab.key) }
-            .semantics { contentDescription = "Tab ${tab.title}" + (if (tab.unread) ", unread" else "") + (if (tab.hasPanel) ", thread open beside it" else "") + number }
+            .semantics { contentDescription = "Tab ${tab.title}" + (if (tab.unread) ", unread" else "") + (if (tab.hasPanel) ", with a thread open" else "") + number }
             .testTag(tabTag(tab))
             .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -242,86 +221,13 @@ private fun SmallButton(icon: ImageVector, description: String, tag: String, onC
     Box(
         Modifier.size(24.dp)
             .background(if (hovered) colors.hoverFill else Color.Transparent, shape)
-            .border(2.dp, if (focused) colors.focusRing else Color.Transparent, shape)
+            .focusOutline(focused, shape)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, Modifier.size(14.dp), tint = colors.mutedForeground) }
-}
-
-/**
- * The thread beside the channel in front: its messages, unsent replies and a
- * composer whose text is the thread's own draft. In a narrow window it covers
- * the conversation; Escape or "Back" returns to the channel.
- */
-@Composable
-private fun ThreadPanel(panel: ThreadPanelView, unlocked: Boolean, overlay: Boolean, session: LinuxSession, controller: AppController, focus: FocusRegions, modifier: Modifier) {
-    val colors = LocalAmbColors.current
-    val target = panel.target
-    val title = target.threadTitle?.takeIf { it.isNotBlank() } ?: "Thread"
-    Column(
-        modifier.background(colors.background).testTag("thread-panel").focusGroup()
-            .semantics { paneTitle = "Thread" }
-            .let { m ->
-                if (!overlay) m else m.onPreviewKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { session.closeThreadPanel(); true } else false
-                }
-            }
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (overlay) {
-                AmbButton(
-                    "#${target.channelLabel}", { session.closeThreadPanel() }, Modifier.testTag("thread-panel-back"),
-                    kind = AmbButtonKind.Ghost, compact = true, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = "Back to #${target.channelLabel}",
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                PanelTitle(title, focus.panel)
-                Text("Thread in #${target.channelLabel}", color = colors.mutedForeground, fontSize = AmbType.caption, maxLines = 1)
-            }
-            SmallButton(Icons.AutoMirrored.Outlined.OpenInNew, "Open thread in a tab", "thread-panel-tab") { session.openPanelThreadInTab() }
-            if (!overlay) SmallButton(Icons.AutoMirrored.Outlined.LastPage, "Collapse thread panel (Ctrl+Backslash)", "thread-panel-collapse") { controller.dispatch(ShellCommand.TogglePanel) }
-            SmallButton(Icons.Outlined.Close, "Close thread panel", "thread-panel-close") { session.closeThreadPanel() }
-        }
-        HorizontalDivider(color = colors.border)
-        val status = when {
-            panel.conversation.fetchProblem != null -> "Could not update: ${panel.conversation.fetchProblem}"
-            panel.conversation.fetching -> "Updating…"
-            else -> null
-        }
-        status?.let { Text(it, color = colors.mutedForeground, fontSize = AmbType.caption, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("thread-panel-status")) }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            MessageList(panel.conversation, target, inThread = true, session, onOpenThread = {}, tag = "panel-list")
-        }
-        Composer(
-            draft = panel.draft,
-            label = "Reply in thread",
-            enabled = unlocked,
-            onChange = { session.updateDraft(it, target) },
-            onSend = { session.send(target) },
-            tag = "panel-composer",
-            sendTag = "panel-send",
-        )
-    }
-}
-
-@Composable
-private fun PanelTitle(text: String, focusRequester: FocusRequester) {
-    val colors = LocalAmbColors.current
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Text(
-        text,
-        Modifier.focusRequester(focusRequester).focusable(interactionSource = interaction)
-            .border(2.dp, if (focused) colors.focusRing else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
-            .testTag("thread-panel-title").padding(2.dp),
-        fontSize = AmbType.headline, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
 }
 
 /**

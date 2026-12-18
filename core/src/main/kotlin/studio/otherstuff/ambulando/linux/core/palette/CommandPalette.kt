@@ -110,6 +110,8 @@ object CommandPalette {
             .take(MAX_RESULTS)
     }
 
+    private const val WORD_START_BONUS = 50
+
     /** Higher is better; null when [query] is not a subsequence of [title]. */
     internal fun score(title: String, query: String): Int? {
         val q = query.removePrefix("#")
@@ -121,12 +123,16 @@ object CommandPalette {
         if (contained >= 0) return 600 - contained
         var at = 0
         var gaps = 0
+        var start = -1
         for (c in q) {
             val found = title.indexOf(c, at)
             if (found < 0) return null
+            if (start < 0) start = found
             gaps += found - at
             at = found + 1
         }
-        return 400 - gaps
+        // A scattered match that begins a word ("des" in "deploys") beats one starting mid-word ("hiDE Sidebar").
+        val wordStart = start == 0 || title[start - 1] == ' '
+        return 400 - gaps + if (wordStart) WORD_START_BONUS else 0
     }
 }

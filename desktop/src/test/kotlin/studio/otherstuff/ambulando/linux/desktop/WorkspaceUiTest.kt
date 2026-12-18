@@ -20,6 +20,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toAwtImage
 import javax.imageio.ImageIO
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -200,25 +202,29 @@ class WorkspaceUiTest {
     }
 
     @Test
-    fun aWideWindowShowsTheThreadBesideTheChannelWithItsOwnDraft() = runDesktopComposeUiTest(width = 1500, height = 820) {
+    fun aThreadOpensAsTheMacModalOverTheChannelWithItsOwnDraft() = runDesktopComposeUiTest(width = 1280, height = 820) {
         val root = signedInAtGeneral()
-        val controller = controller()
-        show(controller, 1500.dp)
+        val controller = controller().also { it.showChannel() }
+        show(controller, 1280.dp)
         waitForTag("message-list")
-        onNodeWithTag("tab-strip").assertExists()
-        onNodeWithTag("tab-${SampleIds.GENERAL}").assertExists()
+        // One conversation: no Linux tab strip (it appears with a second tab).
+        onNodeWithTag("tab-strip").assertDoesNotExist()
 
+        // The channel's draft, typed before the thread opens over it.
+        onNodeWithTag("composer").performTextInput("for the channel")
+        waitUntil(timeoutMillis = 5_000) { session.state.value.draft == "for the channel" }
         onNodeWithTag("open-thread-${root.id}").performClick()
         waitForTag("thread-panel")
         waitForTag("panel-list")
-        // Side by side: the channel stays on screen with a divider between.
-        onNodeWithTag("message-list").assertExists()
-        onNodeWithTag("panel-divider").assertExists()
+        // Under the modal the window is inert for assistive technology: only the thread is announced.
+        onNodeWithTag("message-list").assertDoesNotExist()
+        // Mac `ModalCard`: a dimmed backdrop over the window and a card min(window − 96, 1120) wide, window − 40 tall.
+        onNodeWithTag("thread-panel-backdrop").assertExists()
+        onNodeWithTag("thread-panel").assertWidthIsEqualTo(1120.dp).assertHeightIsEqualTo(780.dp)
+        onNodeWithTag("thread-panel-channel").assertExists()
         assertNull(session.state.value.chat?.threadId)
-        waitForTag("panel-list")
-        screenshot("m2-wide-1500dp-thread-beside")
+        screenshot("b7-thread-modal-1280")
 
-        onNodeWithTag("composer").performTextInput("for the channel")
         onNodeWithTag("panel-composer").performTextInput("for the thread")
         waitUntil(timeoutMillis = 5_000) { session.state.value.draft == "for the channel" && session.state.value.panel?.draft == "for the thread" }
         onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Enter) }
@@ -227,21 +233,23 @@ class WorkspaceUiTest {
         assertEquals("for the channel", session.state.value.draft)
         assertTrue("for the channel" !in tower.messageBodies(SampleIds.STUDIO))
 
-        // Ctrl+Backslash collapses the panel (the thread stays open) and restores it.
-        keys("composer", listOf(Key.CtrlLeft), key = Key.Backslash)
+        // Expand fills the window; again restores the card.
+        onNodeWithTag("thread-panel-expand").performClick()
+        onNodeWithTag("thread-panel").assertWidthIsEqualTo(1280.dp)
+        onNodeWithTag("thread-panel-expand").performClick()
+        onNodeWithTag("thread-panel").assertWidthIsEqualTo(1120.dp)
+
+        // Ctrl+Backslash hides the thread (it stays open) and shows it again.
+        keys("panel-composer", listOf(Key.CtrlLeft), key = Key.Backslash)
         waitForNoTag("thread-panel")
         onNodeWithTag("show-thread-panel").assertExists()
         assertTrue(session.state.value.panel != null)
         onNodeWithTag("show-thread-panel").performClick()
         waitForTag("thread-panel")
 
-        // The panel divider resizes from the keyboard: Left widens a right-hand pane.
-        onNodeWithTag("panel-divider").requestFocus()
-        onNodeWithTag("panel-divider").performKeyInput { pressKey(Key.DirectionLeft) }
-        waitUntil(timeoutMillis = 5_000) { controller.state.value.preferences.panelWidth == PaneSizing.PANEL_DEFAULT + PaneSizing.KEY_STEP }
-        waitUntil(timeoutMillis = 5_000) { synchronized(saved) { saved.any { it.panelWidth == PaneSizing.PANEL_DEFAULT + PaneSizing.KEY_STEP } } }
-
-        // Open the thread in its own tab.
+        // `…` › Open in a tab moves the thread into a tab of its own; the tab strip appears with the second tab.
+        onNodeWithTag("thread-panel-more").performClick()
+        waitForTag("thread-panel-tab")
         onNodeWithTag("thread-panel-tab").performClick()
         waitForTag("tab-${SampleIds.GENERAL}-${root.threadId}")
         waitForNoTag("thread-panel")
@@ -249,18 +257,19 @@ class WorkspaceUiTest {
     }
 
     @Test
-    fun aQuarterTileShowsTheThreadOverTheConversationAndEscapeReturns() = runDesktopComposeUiTest(width = 480, height = 820) {
+    fun aQuarterTileShowsTheThreadOverTheWholeWindowAndEscapeCloses() = runDesktopComposeUiTest(width = 480, height = 820) {
         val root = signedInAtGeneral()
-        val controller = controller()
+        val controller = controller().also { it.showChannel() }
         show(controller, 480.dp)
         waitForTag("message-list")
-        // Compact: no inline sidebar or divider.
+        // Compact: no inline sidebar.
         onNodeWithTag("sidebar").assertDoesNotExist()
         onNodeWithTag("open-thread-${root.id}").performClick()
-        waitForTag("thread-panel-back")
-        onNodeWithTag("panel-divider").assertDoesNotExist()
+        waitForTag("thread-panel")
+        // Under 600 dp the modal fills the window (Mac compact presentation).
+        onNodeWithTag("thread-panel").assertWidthIsEqualTo(480.dp)
         waitForTag("panel-list")
-        screenshot("m2-quarter-480dp-thread-over")
+        screenshot("b7-quarter-480-thread")
         onNodeWithTag("panel-composer").performTextInput("narrow reply draft")
         waitUntil(timeoutMillis = 5_000) { session.state.value.panel?.draft == "narrow reply draft" }
         onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Escape) }
@@ -270,32 +279,81 @@ class WorkspaceUiTest {
         onNodeWithTag("open-thread-${root.id}").performClick()
         waitForTag("thread-panel")
         waitUntil(timeoutMillis = 5_000) { session.state.value.panel?.draft == "narrow reply draft" }
+        // A click on the close button closes it too.
+        onNodeWithTag("thread-panel-close").performClick()
+        waitForNoTag("thread-panel")
     }
 
     @Test
-    fun aHalfTileKeepsBothPanesAndTheSidebarResizesFromTheKeyboard() = runDesktopComposeUiTest(width = 960, height = 820) {
+    fun aHalfTileSizesTheModalAndTheSidebarResizesFromTheKeyboard() = runDesktopComposeUiTest(width = 960, height = 820) {
         val root = signedInAtGeneral()
-        val controller = controller()
+        val controller = controller().also { it.showChannel() }
         show(controller, 960.dp)
         waitForTag("message-list")
         onNodeWithTag("sidebar").assertExists()
-        onNodeWithTag("open-thread-${root.id}").performClick()
-        waitForTag("panel-divider")
-        onNodeWithTag("message-list").assertExists()
-        waitForTag("panel-list")
-        screenshot("m2-half-960dp-thread-beside")
         onNodeWithTag("sidebar-divider").requestFocus()
         onNodeWithTag("sidebar-divider").performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionRight); pressKey(Key.DirectionRight) } }
         waitUntil(timeoutMillis = 5_000) { controller.state.value.preferences.sidebarWidth == PaneSizing.SIDEBAR_DEFAULT + 2 * PaneSizing.KEY_STEP_LARGE }
-        // A wider sidebar no longer leaves room for both panes: the panel moves over the conversation, nothing is squeezed.
-        waitForTag("thread-panel-back")
-        onNodeWithTag("panel-divider").assertDoesNotExist()
+        onNodeWithTag("open-thread-${root.id}").performClick()
+        waitForTag("thread-panel")
+        onNodeWithTag("thread-panel").assertWidthIsEqualTo(864.dp)
+        waitForTag("panel-list")
+        screenshot("b7-half-960-thread")
+    }
+
+    @Test
+    fun theChatInboxAndTheDeckListConversationsAndOpenTheThreadModal() = runDesktopComposeUiTest(width = 1280, height = 820) {
+        val root = signedInAtGeneral()
+        val controller = controller()
+        show(controller, 1280.dp)
+        // Chat opens at its root, the conversation inbox (Mac `ConversationInbox`).
+        waitForTag("chat-inbox-toolbar")
+        waitUntil(timeoutMillis = 20_000) { session.state.value.let { s -> s.inbox.loaded && s.inbox.rows.any { it.threadId == root.threadId } } }
+        val row = session.state.value.inbox.rows.first { it.threadId == root.threadId }
+        waitForTag("conversation-${row.id}")
+        screenshot("b7-chat-inbox-1280")
+
+        // A card opens its thread as the modal over the inbox.
+        onNodeWithTag("conversation-${row.id}").performClick()
+        waitForTag("thread-panel")
+        waitForTag("panel-list")
+        onNodeWithTag("panel-composer").performKeyInput { pressKey(Key.Escape) }
+        waitForNoTag("thread-panel")
+        // The inbox was behind it.
+        onNodeWithTag("chat-inbox-toolbar").assertExists()
+
+        // Unread keeps only unread conversations; All shows them all again.
+        onNodeWithTag("chat-inbox-filter-unread").performClick()
+        session.state.value.inbox.rows.filter { !it.unread }.forEach { onNodeWithTag("conversation-${it.id}").assertDoesNotExist() }
+        onNodeWithTag("chat-inbox-filter-all").performClick()
+        waitForTag("conversation-${row.id}")
+
+        // Search covers downloaded history.
+        onNodeWithTag("chat-inbox-search").performTextInput("zzqx-no-such-words")
+        waitForTag("chat-inbox-empty")
+        onNodeWithText("No matches in downloaded history.").assertExists()
+
+        // Someone posts now: the Deck's Latest updates (last five days) shows it, and opens it.
+        tower.postAsMember(SampleIds.GENERAL, "Fresh on the Deck, from Ana")
+        onNodeWithTag("strip-deck").performClick()
+        waitForTag("deck")
+        onNodeWithTag("deck-latest").assertExists()
+        onNodeWithTag("deck-goals").assertExists()
+        waitUntil(timeoutMillis = 20_000) { session.state.value.inbox.rows.any { "Fresh on the Deck" in it.excerpt || "Fresh on the Deck" in it.title } }
+        val fresh = session.state.value.inbox.rows.first { "Fresh on the Deck" in it.excerpt || "Fresh on the Deck" in it.title }
+        waitForTag("deck-row-${fresh.id}")
+        screenshot("b7-deck-1280")
+        onNodeWithTag("deck-scope-mine").performClick()
+        onNodeWithTag("deck-row-${fresh.id}").assertDoesNotExist()
+        onNodeWithTag("deck-scope-all").performClick()
+        onNodeWithTag("deck-row-${fresh.id}").performClick()
+        waitUntil(timeoutMillis = 10_000) { session.state.value.chat?.channelId == SampleIds.GENERAL }
     }
 
     @Test
     fun thePaletteAndTabShortcutsWorkFromTheKeyboard() = runDesktopComposeUiTest(width = 1200, height = 820) {
         signedInAtGeneral()
-        val controller = controller()
+        val controller = controller().also { it.showChannel() }
         show(controller, 1200.dp)
         waitForTag("message-list")
 
@@ -366,7 +424,7 @@ class WorkspaceUiTest {
         await("Design tab") { it.chat?.channelId == SampleIds.DESIGN && it.tabs.size == 2 }
         session.selectTabNumber(1)
         await("General") { it.chat?.channelId == SampleIds.GENERAL && it.conversation.loaded }
-        val controller = controller()
+        val controller = controller().also { it.showChannel() }
         show(controller, 1400.dp)
         waitForTag("open-thread-${root.id}")
         onNodeWithTag("open-thread-${root.id}").performClick()
@@ -393,11 +451,15 @@ class WorkspaceUiTest {
         onNodeWithTag("unlock-pin").performTextInput("4826")
         onNodeWithTag("unlock-submit").performClick()
         waitForTag("thread-panel")
-        waitForTag("tab-${SampleIds.DESIGN}")
+        waitUntil(timeoutMillis = 10_000) { session.state.value.tabs.size == 2 }
         waitUntil(timeoutMillis = 10_000) { session.state.value.panel?.draft == "typed right before lock" }
         assertEquals(SampleIds.GENERAL, session.state.value.chat?.channelId)
         // Live again after unlock.
-        tower.postAsMember(SampleIds.GENERAL, "Live after unlock, beside the panel")
-        waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithText("Live after unlock, beside the panel", substring = true).assertExists() }.isSuccess }
+        tower.postAsMember(SampleIds.GENERAL, "Live after unlock, behind the thread")
+        waitUntil(timeoutMillis = 20_000) { session.state.value.conversation.messages.any { it.body == "Live after unlock, behind the thread" } }
+        // Closing the thread shows it in the channel.
+        onNodeWithTag("thread-panel-close").performClick()
+        waitForTag("tab-${SampleIds.DESIGN}")
+        waitUntil(timeoutMillis = 20_000) { runCatching { onNodeWithText("Live after unlock, behind the thread", substring = true).assertExists() }.isSuccess }
     }
 }

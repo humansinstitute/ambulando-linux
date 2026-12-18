@@ -75,12 +75,12 @@ Status as of build 5 (local, provisional). "Done (local tests)" means offscreen 
 
 | Mac capability | Linux surface | Milestone | Status |
 | --- | --- | --- | --- |
-| Thread popout over Chat (Mac `ThreadView` popout, build 11 presenter) | Thread panel beside the channel, with its own messages, live updates, unsent replies and draft; over the conversation in narrow windows (**Back to #channel**, Escape); collapse (Ctrl+Backslash), close, open in a tab | M2 | Done (local tests). *Deliberate difference:* beside the channel when there is room, for tiled windows |
+| Thread popout over Chat (Mac `ThreadView` popout, build 11 presenter) | Build 5–6: a thread panel beside the channel. Since build 7: the Mac thread modal over the window (see "Mac visual parity (build 7)"), with its own messages, live updates, unsent replies and draft; hide (Ctrl+Backslash), close (Escape), expand, open in a tab | M2, build 7 | Done (local tests) |
 | Retained tabs (Mac thread artefact tabs, browser tabs) | Conversation tabs per workspace: channel or thread, unique, at most 12, Ctrl+T new tab, Ctrl+W close, Ctrl+Tab/Ctrl+Page Up/Down, Alt+1–9, Ctrl+Shift+Page Up/Down to move; only the tab in front is observed | M2 | Done (local tests). *Deliberate difference:* the Mac has no conversation tabs; Ctrl+T is the new-tab palette while Linux has no in-app browser |
 | Resizable sidebar (`MacSidebarSizing` 168–380, remembered) and resizable split | Sidebar and thread panel dividers: pointer drag or keyboard (focus, Left/Right, Shift for larger steps); widths and collapse saved and clamped | M2 | Done (local tests) |
 | Menu-bar commands reachable by keyboard (`AmbulandoCommands`) | Command palette (Ctrl+K): tabs, channels, direct messages, other enabled workspaces and shell commands with shortcuts; only actions that work in the current state; nothing from a workspace while locked | M2 | Done (local tests). *Linux addition:* the Mac uses its menu bar |
 | Window restoration | Per-account, per-workspace tabs and panel thread restored from the workspace's own partition (IDs only, validated, bounded); pane widths from preferences. Window size and position are left to the compositor | M2 | Done (local tests) for tabs and panes. *Gap:* window geometry not saved |
-| Tiling-friendly layout | Pane plan by window width: inline sidebar and panel beside the conversation at half a 1920 px screen; panel over the conversation when the conversation would fall under 360 dp; compact overlay sidebar | M2 | Done (local tests at 480, 960, 1200, 1400 and 1500 px) |
+| Tiling-friendly layout | Pane plan by window width: inline sidebar at half a 1920 px screen, compact overlay sidebar in a quarter tile. Since build 7 the thread is a modal sized from the window (full window under 600 dp) | M2, build 7 | Done (local tests at 480, 900, 960, 1200, 1280 and 1400 px) |
 | Separate document, canvas, browser and chat windows | None | Later | Not started. *Gap:* multi-window needs one session owner shared by several windows; not designed |
 
 ## Mac visual parity (build 6)
@@ -97,7 +97,7 @@ Build 6 makes Linux look like the current Mac app, reading `native-ip` at `c7059
 | Chat: monogram avatars, day separators, own messages in an accent bubble, composer in a rounded muted field with a round send button | Same | Done (local tests) |
 | Settings window: category list (Personal, Workspace, System) with theme cards and text size | Two-pane Settings in the main window with Appearance, Navigation, Identity, Keyboard and About | Done (local tests) |
 
-Deliberate differences and gaps in build 6:
+Deliberate differences and gaps in build 6 (build 7 below replaces the Home, sidebar, Settings and composer items):
 
 - Settings opens in the main window rather than its own window, to suit tiling compositors.
 - Home shows workspace status, the conversation to resume and unread channels. It is not the Mac Deck.
@@ -106,11 +106,39 @@ Deliberate differences and gaps in build 6:
 - Creating a new identity and importing an `ncryptsec` backup are not available.
 - Nothing in build 6 has yet run on Omarchy. Ubuntu results are in the build 6 verification record.
 
+## Mac visual parity (build 7)
+
+Build 7 resolves the P0 and P1 differences of the independent build 6 review against the Mac at `native-ip` `c70598d` (the review checked that the Mac matrix still holds at 338). Its sources are `MacUnifiedDeckView`, `ConversationInbox` (`ChannelNavigatorView.swift`), `ThreadFocus` and `ModalCard`, `DeckThreadComposer`, `MacSidebar`, `MessageRow`, `ChatTime` and `SettingsView`. Status: tested locally through offscreen Compose tests and captures at the Mac main window size 1280 × 820 and a 900 × 820 half tile, light and dark, using the in-process sample NStack and a throwaway identity. Everything shown comes from the local store. Linux shows plain "not in this Linux build" text where it has no data; it never shows sample content. Mac controls whose action Linux cannot perform yet stay in their Mac place but are disabled: dimmed, not a Tab stop, announced as a disabled button whose name gives the reason, with the reason as a hover tooltip (one wording source, `NotOnLinux` in `MacControls.kt`). The parity walk checks the controls are disabled and carry the reason, that every build caption equals the generated build metadata (`ambulando.build`), and that the sidebar still opens the read-only Agents section.
+
+| Mac surface | Linux build 7 | Status |
+| --- | --- | --- |
+| Home is the workspace Deck: greeting with first name and date, the private Daily briefing card, Latest updates (filter chip, All/Unread/Mine, search, +, rows by day with the five-day window, "Quiet over the last 5 days" with Show all activity and Start a new thread), and Goals, Pinned and In progress beside it from 860 pt | Same layout, metrics and empty states. Latest updates lists the workspace's conversations from the local store (Android `core` `conversations()`), windowed with `DeckActivity.withinWindow`. The Deck tab is underlined on Home | Done (local tests). The briefing card has the Mac day controls and refresh (disabled) and a working collapse. *Gap:* briefing, goals, pins and tasks are not read on Linux; their cards say so. The filter chip is labelled "Chats" (the Mac says "Everything") because the Linux Deck lists only conversations. The filter chip offers the window (last five days or all activity) and says that tasks, docs and files are not in the Linux Deck yet |
+| Chat root is the conversation inbox: Search chats, All/Unread/Mine, "+ New thread", cards with unread dot, Unread capsule, date, channel, up to four avatars, reply count and excerpt | Same, over Android `core` `conversations()` and its full-text search with hit highlighting. Titles and excerpts show the first line with "…" when more follows, as the Mac's one-line text does, so multi-line markdown never spills into a card. Search on the left; the filter and New thread at the right edge. Choosing the Chat tab again returns to the inbox | Done (local tests) |
+| Thread modal (`ModalCard`): 22 % backdrop, card min(window − 96, 1120) × (window − 40), 14 pt corners; header glyph, title, refresh, `…`, expand, close; channel row with avatars; hairline-separated messages; Reply composer | Same metrics; full window under 600 dp. `…` offers Open in a tab. Escape, the close button or a backdrop click closes it, and the draft stays with the thread. Keyboard focus stays in the card while it is open | Done (local tests). Pin and thread artefacts are in the header, disabled with the reason. *Gap:* pin, add-to-goal, the artefacts panel and reactions are not on Linux |
+| New thread (`DeckThreadComposer` in the modal) | Same: "New thread", choose a channel (preselected from the channel in front, or the only channel), then write. Sending posts to the channel through the outbox and shows the channel | Done (local tests) |
+| Message rows: delivered dot, `…` menu, `ChatTime` labels ("4:39 pm" today, otherwise "23 Oct at 4:39 pm") | Same. `…` offers Copy text. The Mac reaction row (thumbs up, add reaction) is under each message, disabled with the reason | Done (local tests). *Gap:* reactions are not synced or sent on Linux |
+| Composer: tool glyphs, a muted 18 pt field with no border, a 30 pt send arrow that is grey when empty | Field and send arrow as the Mac. The five tool glyphs (Routines, Photos, Voice, Files, Mention) are in the Mac order, disabled with the reason, in the channel, thread and New thread composers | Done (local tests). *Gap:* none of the tools works on Linux yet |
+| Sidebar: Home, Inbox, Goals, Routines, Apps, Agents; Solo (Chief of Staff, Note to self, Topics); Unread & Active; Scopes; Manage scopes; DMs and Directory; workspace footer | Same order and typography; scope names are footnote, heavy and muted as on the Mac. Inbox, Goals, Routines and the Solo pages open a page saying they are not in this Linux build. Agents is the real read-only Autopilot status screen; Apps says it is not in this Linux build. Manage scopes lists the workspace's scopes read-only. The open channel is marked once: in its expanded scope, otherwise under Unread & Active | Done (local tests). Each scope has the Mac `+`, disabled because Linux cannot create channels yet (the Mac shows it only where the member may create channels) |
+| Settings window (980 × 690) with Search settings and the Personal, Workspace and System groups; accent selected row; body-size labels | A modal Settings window of the same size over the app, with Search settings, Appearance, Navigation, Identity, Keyboard (Linux), Manage Workspace (the workspaces on this computer), Connection (servers, Add a workspace), Advanced (Diagnostics) and About. The index names the Mac pages Linux lacks | Done (local tests). *Gap:* Profile, Notifications, Documents, Usage & Billing, Attention and Agents settings |
+| No page title band under the tabs; breadcrumb shows location only; focus rings only after keyboard use; `deckPage` background | Same. The channel view has no "# channel" band; its heading is announced for keyboard and screen-reader users and only drawn while focused | Done (local tests) |
+| Default main window 1280 × 820 | Same first size; the compositor may tile it | Done (local tests) |
+
+Remaining differences after build 7:
+
+- Linux reads no briefings, goals, pins, tasks, routines, reminders, personal Inbox, Chief of Staff, notes or topics. Their pages and cards say so.
+- Reactions, composer tools, attachments, voice and the mention picker are shown but disabled.
+- Tasks, Files and Context remain "Not available on Linux yet" pages (the Mac shows tables). Artefacts is the Linux list with the sandboxed viewer, not the Mac table.
+- Connect has no connection code, QR or "Found for your account".
+- Conversation tabs remain a Linux addition; the strip appears once a second conversation is open.
+- The per-scope `+` is disabled; there is no channel management.
+- Settings is a modal over the app (the Mac uses a separate window). The page behind stays as it was.
+- The Deck greeting uses the member's own label, as the Mac does; the shared sample data names the viewer "You", so fixture renders read "Good afternoon, You".
+
 ## Workflows after M1 (M2 and later)
 
 | Mac capability | Status |
 | --- | --- |
-| Deck: Daily Briefing, Latest updates (All/Unread/Mine, filters, search), Goals, Pinned, In progress, Canvases | Not started |
+| Deck: Daily Briefing, Latest updates (All/Unread/Mine, filters, search), Goals, Pinned, In progress, Canvases | Layout and Latest updates for conversations done in build 7 (local tests). Briefing, goals, pins, in progress, canvases and task/doc/file updates not started |
 | Tasks list and board, detail, state, comments, Reminders | Not started |
 | Artefacts: rich document reader and editor, comments, versions and export; thread artefact tabs | Not started (HTML artefacts open read-only since M1C) |
 | Files: folders, preview, upload and download, transfers | Not started |

@@ -40,6 +40,7 @@ import studio.otherstuff.ambulando.linux.core.PlatformFacts
 import studio.otherstuff.ambulando.linux.core.PreferencesLoad
 import studio.otherstuff.ambulando.linux.core.PreferencesStore
 import studio.otherstuff.ambulando.linux.core.TargetKind
+import studio.otherstuff.ambulando.linux.core.AppSection
 import studio.otherstuff.ambulando.linux.core.ThemePreference
 import studio.otherstuff.ambulando.linux.core.UiPreferences
 import studio.otherstuff.ambulando.linux.integration.ColorSchemeReading
@@ -120,7 +121,7 @@ class ShellUiTest {
         onNodeWithTag("sidebar-workspace-menu").performClick()
         waitForIdle()
         // Without an account session (shell-only), Home and the sidebar say so plainly.
-        onAllNodesWithText("No workspace open").assertCountEquals(1)
+        onAllNodesWithText("Sign-in is not available in this build", substring = true).assertCountEquals(1)
         onAllNodesWithText("Not available in this build").assertCountEquals(1)
     }
 
@@ -200,7 +201,7 @@ class ShellUiTest {
         show(controller)
         ctrl(Key.Comma)
         onNodeWithTag("screen-title").assertTextEquals("Appearance")
-        onNodeWithText("Desktop preference: portal: prefer dark").assertExists()
+        onNodeWithTag("system-scheme").assertTextEquals("System is currently Dark.")
         onNodeWithTag("theme-light").performClick()
         assertEquals(ThemePreference.Light, controller.state.value.preferences.theme)
         ctrl(Key.Equals)
@@ -208,8 +209,12 @@ class ShellUiTest {
         ctrl(Key.Zero)
         onNodeWithTag("text-scale").assertTextEquals("100%")
         onNodeWithTag("settings-pane-navigation").performClick()
-        onNodeWithTag("strip-context").assertDoesNotExist()
+        assertTrue(!controller.state.value.preferences.sections.isVisible(AppSection.Context))
         onNodeWithTag("show-context").performClick()
+        assertTrue(controller.state.value.preferences.sections.isVisible(AppSection.Context))
+        // Close the Settings window (it is modal); the tab is in the strip behind it.
+        onNodeWithTag("window-close").performClick()
+        waitForIdle()
         onNodeWithTag("strip-context").assertExists()
         // Agents is a sidebar row on the Mac, never a tab.
         onNodeWithTag("strip-agents").assertDoesNotExist()

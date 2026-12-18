@@ -29,6 +29,11 @@ import studio.otherstuff.ambulando.core.crypto.VaultReadProblem
 import studio.otherstuff.ambulando.core.nostr.NostrKeys
 import studio.otherstuff.ambulando.core.store.ChatTarget
 import studio.otherstuff.ambulando.core.store.ConnectionRecord
+import studio.otherstuff.ambulando.core.store.ConversationFilter
+import studio.otherstuff.ambulando.core.store.ConversationInvalidation
+import studio.otherstuff.ambulando.core.store.ConversationQuery
+import studio.otherstuff.ambulando.core.store.ConversationRow
+import studio.otherstuff.ambulando.core.store.conversations
 import studio.otherstuff.ambulando.core.store.Draft
 import studio.otherstuff.ambulando.core.store.FlaggedTable
 import studio.otherstuff.ambulando.core.store.LocalStore
@@ -168,6 +173,10 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     private var conversationJob: Job? = null
     /** Observes the thread in the panel beside the conversation in front. */
     private var panelJob: Job? = null
+    /** Observes the conversation inbox of the workspace in front. */
+    private var inboxJob: Job? = null
+    /** Observes the Chat inbox search, while it has a query. */
+    private var searchJob: Job? = null
     /** The tabs of the workspace in front. Replaced (never mutated) on the command lane; read by observers. */
     @Volatile private var layout = WorkspaceLayout()
     private var statusJob: Job? = null
@@ -225,7 +234,7 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
             _state.update { sealedView(it, npub) }
         }
         running?.cancel()
-        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel()
+        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel(); inboxJob?.cancel(); searchJob?.cancel()
         return scope.launch {
             // Revocation first: the session key must be gone (or blocked by its marker) even if the app quits now.
             identity.lock()
@@ -467,9 +476,14 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
 
     private suspend fun clearActive() {
         flushDraft()
-        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel()
+        navigationJob?.cancel(); conversationJob?.cancel(); panelJob?.cancel(); inboxJob?.cancel(); searchJob?.cancel()
         layout = WorkspaceLayout()
-        show { it.copy(activeWorkspaceId = null, navigation = NavigationView(), chat = null, conversation = ConversationView(), draft = "", resume = null, tabs = emptyList(), panel = null) }
+        show {
+            it.copy(
+                activeWorkspaceId = null, navigation = NavigationView(), chat = null, conversation = ConversationView(), draft = "", resume = null,
+                tabs = emptyList(), panel = null, inbox = InboxView(), inboxSearch = null, viewerName = null,
+            )
+        }
     }
 
     /**
@@ -482,7 +496,7 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         val boundary = runtime.boundary
         if (_state.value.activeWorkspaceId == boundary.id && navigationJob?.isActive == true) return
         flushDraft()
-        conversationJob?.cancel(); panelJob?.cancel()
+        conversationJob?.cancel(); panelJob?.cancel(); searchJob?.cancel()
         val saved = WorkContext.decode(runtime.store.reader.state(WorkContext.stateKey(runtime.connection.id, runtime.workspace.id)))
         val savedThread = runtime.store.reader.state(threadStateKey(runtime))
         val first = NavSnapshot.load(runtime.store, runtime.connection, runtime.workspace)
@@ -497,10 +511,12 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
             it.copy(
                 activeWorkspaceId = boundary.id, navigation = navigation, chat = null, conversation = ConversationView(), draft = "", resume = null,
                 tabs = tabViews(runtime, navigation, restoredLayout, null, restoredTitles), panel = null,
+                inbox = InboxView(), inboxSearch = null, viewerName = null,
             )
         }
         WorkspaceCatalog.saveSelected(catalog, boundary.id)
         observeNavigation(runtime)
+        observeInbox(runtime)
         val savedChannel = saved?.channelId?.let { navigation.channel(it) }
         val savedTab = restoredLayout.activeTab?.takeIf { navigation.channel(it.channelId) != null }
         when (front) {
@@ -537,6 +553,89 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
                 }
             }
         }
+    }
+
+    /**
+     * The workspace's conversations, newest first, from the same local conversation index as the Mac and Android Chat
+     * inbox (Android `core` `conversations`). Deleted and removed records are excluded there; unread comes from the
+     * stored view states. The viewer's own name is read with it, for the Deck greeting.
+     */
+    private suspend fun observeInbox(runtime: WorkspaceRuntime) {
+        inboxJob?.cancel()
+        val ticket = ticket()
+        inboxJob = scope.launch {
+            runtime.store.liveQuery({ it.table in ConversationInvalidation.rows || it.table == StoreTable.MEMBERS }) {
+                val names = runtime.store.reader.people(runtime.connection.id, runtime.workspace.id).names
+                inboxRows(runtime, query = "", filter = ConversationFilter.ALL) to names[runtime.connection.signerNpub]
+            }.collect { (rows, me) ->
+                publish(ticket) { s ->
+                    if (s.activeWorkspaceId != runtime.boundary.id) s
+                    else s.copy(inbox = InboxView(loaded = true, rows = rows), viewerName = studio.otherstuff.ambulando.core.profiles.PersonNamePolicy.usable(me))
+                }
+            }
+        }
+    }
+
+    /**
+     * Searches the downloaded conversations of the workspace in front (Mac "Search chats": words, quoted phrases,
+     * `title:` and `body:`). A blank [query] ends the search. Only local history is searched.
+     */
+    fun searchConversations(query: String) {
+        if (sealed) return
+        val runtime = activeRuntime() ?: return
+        searchJob?.cancel()
+        val text = query.trim()
+        if (text.isEmpty()) {
+            _state.update { s -> if (sealed) s else s.copy(inboxSearch = null) }
+            return
+        }
+        val problem = ConversationQuery.parse(text).error
+        _state.update { s -> if (sealed) s else s.copy(inboxSearch = InboxSearchView(text, loaded = problem != null, problem = problem)) }
+        if (problem != null) return
+        val issued = epoch
+        searchJob = scope.launch {
+            runtime.store.liveQuery({ it.table in ConversationInvalidation.rows }) {
+                inboxRows(runtime, text, ConversationFilter.ALL)
+            }.collect { rows ->
+                publish(issued) { s ->
+                    if (s.activeWorkspaceId != runtime.boundary.id || s.inboxSearch?.query != text) s
+                    else s.copy(inboxSearch = InboxSearchView(text, loaded = true, rows = rows))
+                }
+            }
+        }
+    }
+
+    private suspend fun inboxRows(runtime: WorkspaceRuntime, query: String, filter: ConversationFilter): List<ConversationSummaryView> {
+        val w = runtime.workspace.id
+        val snapshot = NavSnapshot.load(runtime.store, runtime.connection, runtime.workspace)
+        val channels = snapshot.groups.flatMap { g -> g.channels.map { it.id to (snapshot.label(it) to g.isDirectMessages) } }.toMap()
+        if (channels.isEmpty()) return emptyList()
+        val names = runtime.store.reader.people(runtime.connection.id, w).names
+        val me = runtime.connection.signerNpub
+        return runtime.store.reader.conversations(w, channels.keys, me, query, filter).map { row ->
+            summaryView(row, channels[row.channelId], names, me)
+        }
+    }
+
+    private fun summaryView(row: ConversationRow, channel: Pair<String, Boolean>?, names: Map<String, String>, me: String): ConversationSummaryView {
+        // Labels pair with senders only when each sender has one label; otherwise names come from the people directory.
+        val labels = row.participants.takeIf { it.size == row.participantNpubs.size }
+        val people = row.participantNpubs.mapIndexed { i, npub -> npub to labels?.get(i).orEmpty() }.map { (npub, label) ->
+            when {
+                npub == me -> "You"
+                names[npub] != null -> names.getValue(npub)
+                label.isNotBlank() && label != npub -> label
+                else -> shortNpub(npub)
+            }
+        }.ifEmpty { row.participants.map { if (it.startsWith("npub1")) shortNpub(it) else it } }
+        return ConversationSummaryView(
+            id = row.id, threadId = row.threadId, channelId = row.channelId,
+            channelLabel = channel?.first ?: "Conversation", directMessage = channel?.second == true,
+            title = firstLine(MentionCodec.plain(row.title)).ifBlank { "Conversation" },
+            participants = people.distinct().take(4), replyCount = row.replyCount,
+            excerpt = firstLine(MentionCodec.plain(row.excerpt)),
+            latestAt = row.latestAt, unread = row.unread, mine = row.mine,
+        )
     }
 
     private fun navigationView(snapshot: NavSnapshot) = NavigationView(
@@ -676,6 +775,23 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         layout = layout.withPanel(threadId)
         saveLayout(runtime)
         openPanel(runtime, chat.channelId, threadId)
+    }
+
+    /**
+     * Opens a conversation from the Chat inbox or the Deck: its channel comes to the front (in the tab in front, or
+     * its own tab) with the thread open over it, as the Mac's thread modal. A [threadId] of null (a channel message
+     * that has not started a thread) opens the channel itself.
+     */
+    fun openConversationThread(channelId: String, threadId: String?) = command(showWorking = false) {
+        val runtime = activeRuntime() ?: return@command
+        if (_state.value.navigation.channel(channelId) == null) throw UserProblem("This conversation is no longer available.")
+        openConversation(runtime, channelId, null)
+        if (threadId == null) return@command
+        if (layout.activeTab?.sameConversation(channelId, null) != true) return@command
+        ensureCurrent()
+        layout = layout.withPanel(threadId)
+        saveLayout(runtime)
+        openPanel(runtime, channelId, threadId)
     }
 
     /** Closes the thread panel. The thread's draft stays with the thread. */
@@ -1122,7 +1238,7 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
     suspend fun close() {
         lockJob?.join()
         flushDraft()
-        listOfNotNull(catalogJob, navigationJob, conversationJob, panelJob, statusJob, draftJob).forEach { it.cancel() }
+        listOfNotNull(catalogJob, navigationJob, conversationJob, panelJob, inboxJob, searchJob, statusJob, draftJob).forEach { it.cancel() }
         runtimes.close()
         engine.cancelAll()
         catalog.close()
@@ -1169,6 +1285,16 @@ class LinuxSession(private val env: SessionEnvironment, private val scope: Corou
         }
 
         fun serverName(origin: String): String = runCatching { java.net.URI(origin).host }.getOrNull() ?: origin
+
+        /**
+         * A one-line preview as the Mac's `lineLimit(1)` inbox text shows it: the first non-blank line, followed by "…"
+         * when more text follows, so a multi-line markdown message never spills its later lines into the card.
+         */
+        fun firstLine(text: String): String {
+            val lines = text.lines().map { it.trim() }.dropWhile { it.isEmpty() }
+            val first = lines.firstOrNull().orEmpty()
+            return if (lines.drop(1).any { it.isNotEmpty() }) "$first…" else first
+        }
 
         fun shortNpub(npub: String): String = if (npub.length > 16) npub.take(10) + "…" + npub.takeLast(4) else npub
 

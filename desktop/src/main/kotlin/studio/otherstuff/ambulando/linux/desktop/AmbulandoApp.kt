@@ -53,18 +53,25 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selectableGroup
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +79,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import studio.otherstuff.ambulando.linux.core.AppSection
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.graphics.vector.ImageVector
+import studio.otherstuff.ambulando.linux.core.Destination
 import studio.otherstuff.ambulando.linux.core.PanePlan
 import studio.otherstuff.ambulando.linux.core.Route
 import studio.otherstuff.ambulando.linux.core.ShellCommand
@@ -95,8 +112,19 @@ fun AmbulandoApp(controller: AppController, focus: FocusRegions) {
     AmbulandoTheme(dark = controller.isDark(state, reading)) {
         val density = LocalDensity.current
         val scaled = Density(density.density, density.fontScale * TextScale.factor(state.preferences.textScaleStep))
-        CompositionLocalProvider(LocalDensity provides scaled) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(LocalAmbColors.current.background)) {
+        CompositionLocalProvider(LocalDensity provides scaled, LocalFocusVisible provides focus.keyboardModality) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize().background(LocalAmbColors.current.background)
+                    // A pointer press hides focus outlines until the keyboard moves focus again (Mac behaviour).
+                    .pointerInput(focus) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) focus.keyboardModality = false
+                            }
+                        }
+                    }
+                    .onPreviewKeyEvent { focus.noteKey(it); false },
+            ) {
                 val widthClass = WidthClass.of(maxWidth.value)
                 LaunchedEffect(widthClass) { controller.dispatch(ShellCommand.WidthChanged(widthClass)) }
                 val session by controller.sessionState.collectAsState()
@@ -130,12 +158,16 @@ fun AmbulandoApp(controller: AppController, focus: FocusRegions) {
 /** The whole window for a locked or unreadable identity: no navigation strip, sidebar or workspace content. */
 @Composable
 private fun LockedShell(content: @Composable () -> Unit) {
-    Box(
-        Modifier.fillMaxSize().testTag("locked-shell").focusGroup().semantics { paneTitle = "Locked" }
-            .verticalScroll(rememberScrollState()).padding(24.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(Modifier.widthIn(max = AmbMetrics.onboardingWidth).fillMaxWidth()) { content() }
+    // Centred in the window, as the Mac `LockScreen`; it still scrolls when the window is too short.
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("locked-shell").focusGroup().semantics { paneTitle = "Locked" }) {
+        val minHeight = maxHeight
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Column(Modifier.widthIn(max = AmbMetrics.onboardingWidth).fillMaxWidth()) { content() }
+        }
     }
 }
 
@@ -178,10 +210,10 @@ private fun OnboardingShell(state: ShellState, controller: AppController, focus:
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FooterLink("Settings", "Settings (Ctrl+,)", "sidebar-settings") { controller.dispatch(ShellCommand.Open(Route.Settings)) }
-            Text("·", color = colors.faint, fontSize = AmbType.callout)
+            Text("·", color = colors.faint, fontSize = AmbType.caption)
             FooterLink("Diagnostics", "Diagnostics (Ctrl+Shift+D)", "onboarding-diagnostics") { controller.dispatch(ShellCommand.Open(Route.Diagnostics)) }
-            Text("·", color = colors.faint, fontSize = AmbType.callout)
-            Text("Build ${controller.build.build}", Modifier.padding(horizontal = 6.dp).testTag("sidebar-build"), color = colors.faint, fontSize = AmbType.callout)
+            Text("·", color = colors.faint, fontSize = AmbType.caption)
+            Text("Build ${controller.build.build}", Modifier.padding(horizontal = 6.dp).testTag("sidebar-build"), color = colors.faint, fontSize = AmbType.caption)
         }
     }
 }
@@ -197,8 +229,8 @@ private fun FooterLink(text: String, description: String, tag: String, onClick: 
         Modifier.focusOutline(focused).hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }.testTag(tag).padding(horizontal = 6.dp, vertical = 4.dp),
-        color = if (hovered) colors.foreground else colors.mutedForeground,
-        fontSize = AmbType.callout,
+        color = if (hovered) colors.mutedForeground else colors.faint,
+        fontSize = AmbType.caption,
     )
 }
 
@@ -206,33 +238,47 @@ private fun FooterLink(text: String, description: String, tag: String, onClick: 
 private fun Shell(state: ShellState, controller: AppController, focus: FocusRegions, windowWidth: Dp) {
     val colors = LocalAmbColors.current
     val session by controller.sessionState.collectAsState()
-    val chatInFront = state.route == Route.Section(AppSection.Chat) && controller.session != null && session.unlocked
-    // Widths for this window: tiled halves keep the thread beside the conversation, narrower windows put it over.
-    val plan = PanePlan.of(state, windowWidth.value, panelOpen = chatInFront && session.panel != null)
-    if (!chatInFront) focus.panelShown = false
-    // When the palette closes, keyboard focus returns to the conversation's composer (or the content heading).
-    val paletteOpen = state.palette != null
-    var paletteWasOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(paletteOpen) {
-        if (paletteOpen) paletteWasOpen = true
-        else if (paletteWasOpen) {
-            paletteWasOpen = false
-            if (runCatching { focus.composer.requestFocus() }.isFailure) runCatching { focus.content.requestFocus() }
+    val chatAtRoot by controller.chatAtRoot.collectAsState()
+    val newThread by controller.newThread.collectAsState()
+    // Sidebar widths for this window. A thread never sits beside the conversation: it opens as the Mac's modal.
+    val plan = PanePlan.of(state, windowWidth.value, panelOpen = false)
+    val threadModal = controller.session != null && controller.threadModalShown(session)
+    focus.panelShown = threadModal
+    // Settings and Diagnostics open over the place they were opened from (the Mac's separate Settings window).
+    val modalRoute = state.route.takeIf { it == Route.Settings || it == Route.Diagnostics }
+    val shown = if (modalRoute == null) state.route else state.backStack.lastOrNull { it != Route.Settings && it != Route.Diagnostics } ?: Route.Home
+    val modalOpen = threadModal || newThread || modalRoute != null
+    // When the palette or a modal closes, keyboard focus returns to the conversation's composer (or the content heading).
+    val overlayOpen = state.palette != null || modalOpen
+    var overlayWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(overlayOpen) {
+        if (overlayOpen) overlayWasOpen = true
+        else if (overlayWasOpen) {
+            overlayWasOpen = false
+            // The place behind may be recomposed by the same change (New thread shows its channel): wait a frame.
+            withFrameNanos { }
+            if (!focus.composer.tryFocus()) focus.content.tryFocus()
         }
     }
+    // Behind the Settings and Diagnostics windows the page keeps its own focus targets, so F6 and the window's
+    // heading reach the window, not the page underneath.
+    val behind = remember { FocusRegions() }
+    val pageFocus = if (modalRoute != null) behind else focus
+    val chatChannel = shown == Route.Section(AppSection.Chat) && !chatAtRoot && session.chat != null
     Box(Modifier.fillMaxSize()) {
         // Mac `MacWorkspaceShell`: the sidebar runs the full window height; the header sits over the content only.
-        Row(Modifier.fillMaxSize()) {
+        // Under a modal the window is inert for assistive technology (Mac `.isModal`): only the modal is announced.
+        Row(Modifier.fillMaxSize().then(if (modalOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
             if (plan.sidebar == SidebarMode.Inline) {
-                Sidebar(state, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
+                Sidebar(state, shown, chatChannel, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
                 ResizeHandle(plan.sidebarWidth, grow = 1, description = "Resize sidebar", tag = "sidebar-divider") {
                     controller.dispatch(ShellCommand.ResizeSidebar(it))
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                SectionBar(state, session, controller, focus)
+                SectionBar(state, shown, chatChannel, session, controller, focus)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.deckDivider))
-                Content(state, plan, controller, focus, Modifier.weight(1f).fillMaxWidth())
+                Content(state, shown, chatChannel, controller, pageFocus, Modifier.weight(1f).fillMaxWidth())
             }
         }
         if (state.sidebarMode == SidebarMode.Overlay) {
@@ -244,9 +290,42 @@ private fun Shell(state: ShellState, controller: AppController, focus: FocusRegi
                     }
                     .semantics { contentDescription = "Close sidebar" },
             )
-            Sidebar(state, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
+            Sidebar(state, shown, chatChannel, controller, focus, Modifier.width(plan.sidebarWidth.dp).fillMaxHeight())
+        }
+        val account = controller.session
+        if (account != null && session.unlocked) {
+            if (threadModal) session.panel?.let { ThreadModal(it, session, account, controller, focus) }
+            if (newThread) NewThreadModal(session, account, controller, focus)
+        }
+        val windowClose = remember { FocusRequester() }
+        when (modalRoute) {
+            Route.Settings -> ModalCard(false, { controller.dispatch(ShellCommand.Back) }, "settings-window", "Settings", first = windowClose, maxWidth = 980.dp, maxHeight = 690.dp) {
+                SettingsWindowHeader("Settings", windowClose) { controller.dispatch(ShellCommand.Back) }
+                Box(Modifier.weight(1f).fillMaxWidth().testTag("content").semantics { paneTitle = "Settings" }) { SettingsScreen(state, controller, focus) }
+            }
+            Route.Diagnostics -> ModalCard(false, { controller.dispatch(ShellCommand.Back) }, "diagnostics-window", "Diagnostics", first = windowClose, maxWidth = 980.dp, maxHeight = 690.dp) {
+                SettingsWindowHeader("Diagnostics", windowClose) { controller.dispatch(ShellCommand.Back) }
+                Column(Modifier.weight(1f).fillMaxWidth().testTag("content").verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp)) {
+                    DiagnosticsScreen(controller, focus)
+                }
+            }
+            else -> Unit
         }
     }
+}
+
+/** The title row of the Settings and Diagnostics windows (shown over the app): the title and a close button. */
+@Composable
+private fun SettingsWindowHeader(title: String, closeFocus: FocusRequester, onClose: () -> Unit) {
+    val colors = LocalAmbColors.current
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), color = colors.foreground, fontSize = AmbType.headline, fontWeight = FontWeight.SemiBold)
+        AmbIconButton(Icons.Outlined.Close, "Close $title (Escape)", onClose, Modifier.focusRequester(closeFocus).testTag("window-close"), size = 32.dp, iconSize = 15.dp, tint = colors.foreground)
+    }
+    HorizontalDivider(color = colors.border)
 }
 
 /**
@@ -254,7 +333,7 @@ private fun Shell(state: ShellState, controller: AppController, focus: FocusRegi
  * location breadcrumb and trailing actions; line 2 is the underlined section tabs.
  */
 @Composable
-private fun SectionBar(state: ShellState, session: SessionState, controller: AppController, focus: FocusRegions) {
+private fun SectionBar(state: ShellState, shown: Route, chatChannel: Boolean, session: SessionState, controller: AppController, focus: FocusRegions) {
     val colors = LocalAmbColors.current
     val workspace = session.activeWorkspace?.takeIf { session.unlocked }
     Column(Modifier.fillMaxWidth().background(colors.deckPage).testTag("section-bar")) {
@@ -271,8 +350,8 @@ private fun SectionBar(state: ShellState, session: SessionState, controller: App
                 Modifier.testTag("strip-sidebar").focusRequester(focus.strip),
                 size = 30.dp, iconSize = 16.dp,
             )
-            HomeAvatarButton(workspace?.label ?: "Ambulando", state.route == Route.Home) { controller.dispatch(ShellCommand.Home) }
-            Breadcrumb(state, session, controller, Modifier.weight(1f))
+            HomeAvatarButton(workspace?.label ?: "Ambulando", shown == Route.Home) { controller.dispatch(ShellCommand.Home) }
+            Breadcrumb(chatChannel, session, controller, Modifier.weight(1f))
             val status = when {
                 session.sync.problem != null && workspace != null -> "Sync problem"
                 session.sync.active && workspace != null -> "Updating…"
@@ -293,10 +372,12 @@ private fun SectionBar(state: ShellState, session: SessionState, controller: App
             verticalAlignment = Alignment.CenterVertically,
         ) {
             state.stripSections.forEachIndexed { index, section ->
+                // The Deck is the workspace Home: its tab is underlined there (Mac unified Deck).
+                val selected = shown == Route.Section(section) || (section == AppSection.Deck && shown == Route.Home)
                 NavItem(
                     label = section.title,
-                    selected = state.route == Route.Section(section),
-                    onClick = { controller.dispatch(ShellCommand.Open(Route.Section(section))) },
+                    selected = selected,
+                    onClick = { controller.selectSection(section) },
                     description = "${section.title} (Ctrl+${index + 1})",
                     modifier = Modifier.testTag("strip-${section.storageKey}"),
                 )
@@ -325,87 +406,99 @@ private fun HomeAvatarButton(label: String, selected: Boolean, onClick: () -> Un
     ) { WorkspaceAvatar(label, 22.dp) }
 }
 
-/** Mac `MacBreadcrumb`: muted parent, a faint "›", and the current place in semibold ink. */
+/**
+ * Mac `MacBreadcrumb`: where you are, not which tab is chosen. In a channel: its scope (muted) › `# channel` in
+ * semibold ink. Elsewhere: "Home" in semibold ink › the workspace (muted).
+ */
 @Composable
-private fun Breadcrumb(state: ShellState, session: SessionState, controller: AppController, modifier: Modifier) {
+private fun Breadcrumb(chatChannel: Boolean, session: SessionState, controller: AppController, modifier: Modifier) {
     val colors = LocalAmbColors.current
     val workspace = session.activeWorkspace?.takeIf { session.unlocked }
-    val chat = session.chat?.takeIf { session.unlocked && state.route == Route.Section(AppSection.Chat) }
-    val (parent, current) = when {
-        chat != null -> {
-            val scope = session.navigation.groups.firstOrNull { g -> g.channels.any { it.id == chat.channelId } }
-            val dm = scope?.directMessages == true
-            (scope?.name ?: workspace?.label ?: "Workspace") to ((if (dm) "" else "# ") + chat.channelLabel)
-        }
-        state.route == Route.Home -> "Home" to workspace?.label
-        else -> (workspace?.label ?: "Ambulando") to routeTitle(state.route)
-    }
+    val chat = session.chat?.takeIf { session.unlocked && chatChannel }
     Row(
         modifier.semantics(mergeDescendants = true) {}.testTag("header-location"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (state.route == Route.Home) {
-            Text(parent, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            current?.let {
+        if (chat != null) {
+            val scope = session.navigation.groups.firstOrNull { g -> g.channels.any { it.id == chat.channelId } }
+            val dm = scope?.directMessages == true
+            Text(scope?.name ?: workspace?.label ?: "Workspace", color = colors.mutedForeground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("›", color = colors.faint, fontSize = AmbType.subheadline)
+            Text((if (dm) "" else "# ") + chat.channelLabel, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            chat.threadId?.let {
                 Text("›", color = colors.faint, fontSize = AmbType.subheadline)
-                Text(it, color = colors.mutedForeground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(chat.threadTitle?.takeIf { t -> t.isNotBlank() } ?: "Thread", color = colors.foreground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
-            Text(parent, color = colors.mutedForeground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            current?.let {
+            Text("Home", color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            workspace?.label?.let {
                 Text("›", color = colors.faint, fontSize = AmbType.subheadline)
-                Text(it, color = colors.foreground, fontSize = AmbType.subheadline, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it, color = colors.mutedForeground, fontSize = AmbType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-private fun routeTitle(route: Route): String = when (route) {
-    Route.Home -> "Home"
-    is Route.Section -> route.section.title
-    Route.Settings -> "Settings"
-    Route.Diagnostics -> "Diagnostics"
-    Route.AddWorkspace -> "Add a workspace"
+/** The Mac's outline symbols for the sidebar destinations. */
+internal fun Destination.icon(): ImageVector = when (this) {
+    Destination.Inbox -> Icons.Outlined.Inbox
+    Destination.Goals -> Icons.Outlined.TrackChanges
+    Destination.Routines -> Icons.Outlined.Repeat
+    Destination.ChiefOfStaff -> Icons.Outlined.AdminPanelSettings
+    Destination.NoteToSelf -> Icons.Outlined.EditNote
+    Destination.Topics -> Icons.AutoMirrored.Outlined.LibraryBooks
+    Destination.ManageScopes -> Icons.Outlined.Tune
 }
 
 /**
- * The Mac sidebar (`SidebarContent` on the card surface): fixed shortcuts with a 24 dp icon column, then the
- * selected workspace's Unread & Active channels, its scopes (one open at a time, closed to start) and DMs, and the
+ * The Mac sidebar (`SidebarContent` on the card surface): Home, Inbox, Goals, Routines, Apps and Agents; the Solo
+ * group; Unread & Active; the workspace's scopes (one open at a time, closed to start) and Manage scopes; DMs; and the
  * workspace chooser at the foot.
  */
 @Composable
-private fun Sidebar(state: ShellState, controller: AppController, focus: FocusRegions, modifier: Modifier) {
+private fun Sidebar(state: ShellState, shown: Route, chatChannel: Boolean, controller: AppController, focus: FocusRegions, modifier: Modifier) {
     val colors = LocalAmbColors.current
     val session by controller.sessionState.collectAsState()
     Column(modifier.background(colors.card).testTag("sidebar").focusGroup().semantics { paneTitle = "Sidebar" }) {
-        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             SidebarRow(
-                "Home", state.route == Route.Home, { controller.dispatch(ShellCommand.Home) },
+                "Home", shown == Route.Home, { controller.dispatch(ShellCommand.Home) },
                 icon = Icons.Outlined.Home, description = "Home (Ctrl+Shift+H)", focusRequester = focus.sidebar, modifier = Modifier.testTag("sidebar-home"),
             )
+            listOf(Destination.Inbox, Destination.Goals, Destination.Routines).forEach { DestinationRow(it, shown, controller) }
             SidebarRow(
-                "Apps", state.route == Route.Section(AppSection.Apps), { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Apps))) },
+                "Apps", shown == Route.Section(AppSection.Apps), { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Apps))) },
                 icon = Icons.Outlined.GridView, modifier = Modifier.testTag("sidebar-apps"),
             )
             SidebarRow(
-                "Agents", state.route == Route.Section(AppSection.Agents), { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Agents))) },
+                "Agents", shown == Route.Section(AppSection.Agents), { controller.dispatch(ShellCommand.Open(Route.Section(AppSection.Agents))) },
                 icon = Icons.Outlined.AutoAwesome, modifier = Modifier.testTag("sidebar-agents"),
             )
-            HorizontalDivider(Modifier.padding(top = 4.dp), color = colors.border)
-        }
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            WorkspaceNavigation(state, session, controller)
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.border)
+            SidebarHeading("Solo")
+            Destination.entries.filter { it.solo }.forEach { DestinationRow(it, shown, controller) }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.border)
+            WorkspaceNavigation(shown, chatChannel, session, controller)
         }
         WorkspaceFooter(state, session, controller)
     }
 }
 
 @Composable
-private fun WorkspaceNavigation(state: ShellState, session: SessionState, controller: AppController) {
+private fun DestinationRow(destination: Destination, shown: Route, controller: AppController, large: Boolean = false) {
+    SidebarRow(
+        destination.title, shown == Route.Place(destination), { controller.dispatch(ShellCommand.Open(Route.Place(destination))) },
+        icon = destination.icon(), modifier = Modifier.testTag("sidebar-${destination.storageKey}"),
+        weight = if (large) FontWeight.Normal else null, large = large,
+    )
+}
+
+@Composable
+private fun WorkspaceNavigation(shown: Route, chatChannel: Boolean, session: SessionState, controller: AppController) {
     val colors = LocalAmbColors.current
     // Only an unlocked session lists a workspace (the session itself publishes none while locked).
     val active = session.activeWorkspace?.takeIf { session.unlocked }
@@ -424,32 +517,46 @@ private fun WorkspaceNavigation(state: ShellState, session: SessionState, contro
             return
         }
     }
-    val inChat = state.route == Route.Section(AppSection.Chat)
-    val selectedChannel = session.chat?.channelId?.takeIf { inChat }
+    val selectedChannel = session.chat?.channelId?.takeIf { chatChannel }
     val scopes = session.navigation.groups.filter { !it.directMessages }
     val dms = session.navigation.groups.filter { it.directMessages }.flatMap { it.channels }
     val unread = session.navigation.groups.flatMap { g -> g.channels.filter { it.unread }.map { g.directMessages to it } }
     if (!session.navigation.loaded) {
         Text("Loading channels…", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = colors.mutedForeground, fontSize = AmbType.callout)
     }
+    // One scope open at a time, closed to start; selecting a channel never opens one implicitly (Mac sidebar).
+    var expanded by rememberSaveable(active.id) { mutableStateOf<String?>(null) }
+    var directory by rememberSaveable(active.id) { mutableStateOf(false) }
+    // The open channel is marked once: in its scope (or the DM directory) when that is expanded, otherwise under
+    // Unread & Active, so the sidebar never shows two selected rows.
+    val shownBelow = selectedChannel != null && (
+        scopes.any { it.id == expanded && it.channels.any { c -> c.id == selectedChannel } } ||
+            (directory && dms.any { it.id == selectedChannel })
+        )
     if (unread.isNotEmpty()) {
         SidebarHeading("Unread & Active")
         unread.forEach { (dm, channel) ->
-            ChannelRow(channel.label, dm, unread = true, selected = selectedChannel == channel.id, tag = "unread-${channel.id}") { controller.openChannel(channel.id) }
+            ChannelRow(channel.label, dm, unread = true, selected = selectedChannel == channel.id && !shownBelow, tag = "unread-${channel.id}") { controller.openChannel(channel.id) }
         }
     }
     SidebarHeading("Scopes", Modifier.padding(top = 4.dp))
-    // One scope open at a time, closed to start; selecting a channel never opens one implicitly (Mac sidebar).
-    var expanded by rememberSaveable(active.id) { mutableStateOf<String?>(null) }
     scopes.forEach { group ->
         val open = expanded == group.id
-        SidebarRow(
-            group.name, selected = false, onClick = { expanded = if (open) null else group.id },
-            description = (if (open) "Collapse " else "Expand ") + "${group.name} channels",
-            icon = if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-            weight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(top = 4.dp).testTag("scope-${group.id}"),
-        )
+        // Mac scope heading: footnote, heavy, muted; then its "Create channel" plus.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SidebarRow(
+                group.name, selected = false, onClick = { expanded = if (open) null else group.id },
+                description = (if (open) "Collapse " else "Expand ") + "${group.name} channels",
+                icon = if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                weight = FontWeight.ExtraBold, smallIcon = true,
+                labelSize = AmbType.footnote, labelColor = colors.mutedForeground,
+                modifier = Modifier.weight(1f).testTag("scope-${group.id}"),
+            )
+            UnavailableIconButton(
+                Icons.Outlined.Add, "Create channel in ${group.name}", NotOnLinux.NEW_CHANNEL, "scope-add-${group.id}",
+                width = 30.dp, height = 32.dp, iconSize = 14.dp,
+            )
+        }
         if (open) {
             if (group.channels.isEmpty()) {
                 Text("No channels visible", Modifier.padding(start = 34.dp, top = 4.dp, bottom = 4.dp), color = colors.mutedForeground, fontSize = AmbType.caption)
@@ -464,14 +571,14 @@ private fun WorkspaceNavigation(state: ShellState, session: SessionState, contro
     if (scopes.isEmpty() && session.navigation.loaded) {
         Text("No scopes visible", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = colors.mutedForeground, fontSize = AmbType.caption)
     }
+    DestinationRow(Destination.ManageScopes, shown, controller, large = true)
     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.border)
     SidebarHeading("DMs")
-    var directory by rememberSaveable(active.id) { mutableStateOf(false) }
     SidebarRow(
         "Directory", selected = false, onClick = { directory = !directory },
         description = if (directory) "Collapse DM directory" else "Expand DM directory",
         icon = if (directory) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-        weight = FontWeight.Normal,
+        weight = FontWeight.Normal, large = true, smallIcon = true,
         modifier = Modifier.testTag("sidebar-dm-directory"),
     )
     if (directory) {
@@ -516,8 +623,9 @@ private fun WorkspaceFooter(state: ShellState, session: SessionState, controller
         Box(Modifier.padding(12.dp)) {
             Row(
                 Modifier.fillMaxWidth()
-                    .background(if (hovered) colors.selectedFill else colors.muted, shape)
-                    .focusOutline(focused)
+                    .background(if (hovered || menu) colors.selectedFill else colors.muted, shape)
+                    // The menu itself shows where focus is; the card draws no ring while it is open.
+                    .focusOutline(focused && !menu)
                     .hoverable(interaction)
                     .clickable(interactionSource = interaction, indication = null, role = Role.Button) { menu = true }
                     .semantics { contentDescription = "Workspace: ${active?.label ?: "none"}. Workspaces, Settings and Lock" }
@@ -574,9 +682,9 @@ private fun WorkspaceFooter(state: ShellState, session: SessionState, controller
     }
 }
 
-/** A compact menu row (Mac menus): a 16 dp glyph column, the title, a faint shortcut; hover and focus fills. */
+/** A compact menu row (Mac menus): a 16 dp glyph column, the title, a faint shortcut; hover and keyboard-focus fills. */
 @Composable
-private fun MenuRow(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, tag: String, shortcut: String? = null, onClick: () -> Unit) {
+internal fun MenuRow(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, tag: String, shortcut: String? = null, onClick: () -> Unit) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -584,7 +692,7 @@ private fun MenuRow(text: String, icon: androidx.compose.ui.graphics.vector.Imag
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp)
             .heightIn(min = 30.dp)
-            .background(if (hovered || focused) colors.selectedFill else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
+            .background(if (hovered || (focused && LocalFocusVisible.current)) colors.selectedFill else Color.Transparent, RoundedCornerShape(AmbMetrics.radiusControl))
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = text + (shortcut?.let { " ($it)" } ?: "") }
@@ -602,33 +710,36 @@ private fun MenuRow(text: String, icon: androidx.compose.ui.graphics.vector.Imag
 }
 
 @Composable
-private fun Content(state: ShellState, plan: PanePlan, controller: AppController, focus: FocusRegions, modifier: Modifier) {
+private fun Content(state: ShellState, shown: Route, chatChannel: Boolean, controller: AppController, focus: FocusRegions, modifier: Modifier) {
     val session by controller.sessionState.collectAsState()
     val account = controller.session
     val colors = LocalAmbColors.current
-    // Chat owns its own scrolling (tabs, message lists and composers), so it is not inside the scrolling column.
-    if (account != null && session.unlocked && state.route == Route.Section(AppSection.Chat)) {
+    val open = account != null && session.unlocked && session.activeWorkspace != null
+    // Chat owns its own scrolling (inbox, message list, composer), so it is not inside the scrolling column.
+    if (open && shown == Route.Section(AppSection.Chat)) {
+        // Mac: the Chat inbox and channel sit on the plain background, not the Deck page.
         Box(modifier.background(colors.background).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
-            ChatWorkspace(state, plan, session, account, controller, focus, Modifier.fillMaxSize())
+            if (chatChannel) ChatWorkspace(state, session, account, controller, focus, Modifier.fillMaxSize())
+            else ConversationInbox(session, account, controller, focus, Modifier.fillMaxSize())
         }
         return
     }
-    // Settings is two panes (categories beside the chosen pane), as the Mac's settings window.
-    if (state.route == Route.Settings) {
-        Box(modifier.background(colors.background).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
-            SettingsScreen(state, controller, focus)
+    // The Deck and the Agents and Artefacts pages own their layout and scrolling.
+    if (open && (shown == Route.Home || shown == Route.Section(AppSection.Deck))) {
+        Box(modifier.background(colors.deckPage).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
+            DeckScreen(session, account, controller, focus)
         }
         return
     }
-    Box(modifier.background(colors.background).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
+    Box(modifier.background(colors.deckPage).testTag("content").focusGroup().semantics { paneTitle = "Content" }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            when (val route = state.route) {
-                Route.Home -> HomeScreen(controller, focus)
-                is Route.Section -> SectionRoute(route.section, controller, session.unlocked, focus)
-                Route.Settings -> Unit
-                Route.Diagnostics -> PagedScreen { DiagnosticsScreen(controller, focus) }
+            when (shown) {
+                Route.Home -> NoWorkspaceScreen(controller, focus)
+                is Route.Section -> SectionRoute(shown.section, controller, session.unlocked, focus)
+                is Route.Place -> PlaceScreen(shown.destination, session, controller, focus)
+                Route.Settings, Route.Diagnostics -> Unit
                 Route.AddWorkspace -> PagedScreen {
-                    if (account != null) AddWorkspaceScreen(session, account, focus, onboarding = false) else HomeScreen(controller, focus)
+                    if (account != null) AddWorkspaceScreen(session, account, focus, onboarding = false) else NoWorkspaceScreen(controller, focus)
                 }
             }
         }
@@ -638,12 +749,12 @@ private fun Content(state: ShellState, plan: PanePlan, controller: AppController
 /** Page padding and a readable maximum width for single-column screens. */
 @Composable
 internal fun PagedScreen(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 22.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 22.dp)) {
         Column(Modifier.widthIn(max = AmbMetrics.contentMaxWidth).fillMaxWidth()) { content() }
     }
 }
 
-/** Sections with a Linux screen show it to an unlocked account; the others say when they arrive. */
+/** Sections with a Linux screen show it to an unlocked account; the others say so plainly. */
 @Composable
 private fun SectionRoute(section: AppSection, controller: AppController, unlocked: Boolean, focus: FocusRegions) {
     val artefacts = controller.artefacts

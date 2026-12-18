@@ -1,5 +1,9 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -41,6 +45,11 @@ private val keyNames: Map<Key, String> = buildMap {
     put(Key.Escape, "Escape")
 }
 
+private val navigationKeys = setOf(
+    Key.Tab, Key.F6, Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
+    Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd,
+)
+
 /** The toolkit-independent chord for a key press, or null for releases and unmapped keys. */
 fun KeyEvent.toChord(): KeyChord? {
     if (type != KeyEventType.KeyDown) return null
@@ -58,7 +67,17 @@ class FocusRegions {
     val composer = FocusRequester()
     /** Set by the layout: the thread panel is on screen (beside or over the conversation). */
     @Volatile var panelShown: Boolean = false
+    /**
+     * True after the keyboard last moved focus (Tab, arrows, F6, a shortcut), false after a pointer press. Focus
+     * outlines show only while it is true, as on the Mac, where clicking a control draws no ring.
+     */
+    var keyboardModality by mutableStateOf(false)
     private var index = -1
+
+    /** Records how the user is moving through the window, from a key press anywhere in it. */
+    fun noteKey(event: KeyEvent) {
+        if (event.type == KeyEventType.KeyDown && (event.key in navigationKeys || event.isCtrlPressed || event.isAltPressed)) keyboardModality = true
+    }
 
     fun cycle(forward: Boolean, sidebarShown: Boolean) {
         val regions = listOfNotNull(strip, sidebar.takeIf { sidebarShown }, content, panel.takeIf { panelShown })
@@ -69,15 +88,22 @@ class FocusRegions {
 
 /** Handles window-level shortcuts. Returns true when the key was a shortcut. */
 fun handleShellKey(event: KeyEvent, controller: AppController, focus: FocusRegions): Boolean {
+    focus.noteKey(event)
     val command = event.toChord()?.let(Keymap::commandFor) ?: return false
     val state = controller.state.value
     if (command is ShellCommand.CycleFocus) {
         focus.cycle(command.forward, state.sidebarMode != SidebarMode.Hidden)
-    } else if (command == ShellCommand.CloseOverlays && !state.compactSidebarOpen && state.palette == null) {
-        // Leave Escape to the focused control when there is no overlay to close.
-        return false
+    } else if (command == ShellCommand.CloseOverlays) {
+        // The top-most overlay closes; with none, Escape stays with the focused control.
+        return controller.dismissTop()
     } else {
         controller.dispatch(command)
     }
     return true
 }
+
+/**
+ * Moves focus to this requester's control; false when it is not on screen. (Compose 1.13 no longer throws for a
+ * requester that is not attached, so callers check the result to fall back.)
+ */
+internal fun FocusRequester.tryFocus(): Boolean = runCatching { requestFocus(FocusDirection.Enter) }.getOrDefault(false)
