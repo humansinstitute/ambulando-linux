@@ -96,12 +96,15 @@ internal fun UnavailableActionLabel(title: String, icon: ImageVector, reason: St
     val colors = LocalAmbColors.current
     UnavailableControl(title, reason, tag) {
         Row(
-            Modifier.heightIn(min = 32.dp).background(colors.primaryButton.copy(alpha = 0.45f), RoundedCornerShape(AmbMetrics.radiusControl)).padding(horizontal = 12.dp),
+            Modifier.heightIn(min = 32.dp)
+                .background(DisabledPrimary.fill, RoundedCornerShape(AmbMetrics.radiusControl))
+                .border(1.dp, DisabledPrimary.border, RoundedCornerShape(AmbMetrics.radiusControl))
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(icon, null, Modifier.size(13.dp), tint = colors.primaryForeground)
-            Text(title, color = colors.primaryForeground, fontSize = AmbType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Icon(icon, null, Modifier.size(13.dp), tint = DisabledPrimary.ink)
+            Text(title, color = DisabledPrimary.ink, fontSize = AmbType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

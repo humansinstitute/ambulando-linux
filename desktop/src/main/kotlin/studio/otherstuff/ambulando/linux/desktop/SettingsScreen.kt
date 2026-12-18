@@ -1,6 +1,9 @@
 package studio.otherstuff.ambulando.linux.desktop
 
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.border
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -157,21 +160,36 @@ fun SettingsScreen(state: ShellState, controller: AppController, focus: FocusReg
                 outline = colors.border, minHeight = 32.dp, fontSize = AmbType.body,
                 onSubmit = { matches.firstOrNull()?.let { page = it } },
             )
+            // The signed-out column has a fixed height, so its index uses tighter rows to fit all thirteen pages; when larger
+            // text still overflows, a scroll indicator shows that more pages follow.
+            val indexScroll = rememberScrollState()
+            Box(Modifier.weight(1f).fillMaxWidth().testTag("settings-index")) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 12.dp).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                Modifier.fillMaxSize().verticalScroll(indexScroll).padding(start = 10.dp, end = 10.dp, bottom = 12.dp).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(if (standalone) 1.dp else 3.dp),
             ) {
                 if (matches.isEmpty()) Text("No matching settings", Modifier.padding(10.dp).testTag("settings-no-match"), color = colors.mutedForeground, fontSize = AmbType.body)
                 SettingsPage.groups.forEach { group ->
                     val items = matches.filter { it.group == group }
                     if (items.isNotEmpty()) {
                         Text(
-                            group, Modifier.padding(start = 10.dp, top = 12.dp).semantics { heading() },
+                            group, Modifier.padding(start = 10.dp, top = if (standalone) 8.dp else 12.dp, bottom = if (standalone) 2.dp else 0.dp).semantics { heading() },
                             color = colors.mutedForeground, fontSize = AmbType.caption, fontWeight = FontWeight.Bold,
                         )
-                        items.forEach { p -> SettingsIndexRow(p, page == p) { page = p } }
+                        items.forEach { p -> SettingsIndexRow(p, page == p, compact = standalone) { page = p } }
                     }
                 }
+            }
+            if (indexScroll.maxValue > 0) {
+                VerticalScrollbar(
+                    rememberScrollbarAdapter(indexScroll),
+                    Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp).testTag("settings-index-scrollbar"),
+                    style = LocalScrollbarStyle.current.copy(
+                        thickness = 6.dp, shape = RoundedCornerShape(3.dp),
+                        unhoverColor = colors.borderStrong.copy(alpha = 0.9f), hoverColor = colors.mutedForeground.copy(alpha = 0.6f),
+                    ),
+                )
+            }
             }
         }
         VerticalDivider(color = colors.border)
@@ -206,7 +224,7 @@ fun SettingsScreen(state: ShellState, controller: AppController, focus: FocusReg
 
 /** A Mac settings index row: glyph and name, padding 9, the selected one on the selected fill in the accent ink. */
 @Composable
-private fun SettingsIndexRow(page: SettingsPage, selected: Boolean, onClick: () -> Unit) {
+private fun SettingsIndexRow(page: SettingsPage, selected: Boolean, compact: Boolean = false, onClick: () -> Unit) {
     val colors = LocalAmbColors.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -221,12 +239,12 @@ private fun SettingsIndexRow(page: SettingsPage, selected: Boolean, onClick: () 
             .selectable(selected = selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = page.title }
             .testTag("settings-pane-${page.key}")
-            .padding(9.dp),
+            .padding(horizontal = 9.dp, vertical = if (compact) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(page.icon, null, Modifier.size(15.dp), tint = ink)
-        Text(page.title, color = ink, fontSize = AmbType.body, maxLines = 1)
+        Text(page.title, color = ink, fontSize = AmbType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -281,9 +299,11 @@ private class FormRows {
     fun Labeled(label: String, value: String, tag: String? = null, valueColor: Color? = null, mono: Boolean = false) = Row(
         Modifier.let { if (tag != null) it.testTag(tag) else it }.semantics(mergeDescendants = true) { },
     ) {
-        Text(label, Modifier.weight(1f), color = LocalAmbColors.current.foreground, fontSize = AmbType.body)
+        // The label keeps its whole width (it never breaks inside a word); the value takes the rest, right-aligned,
+        // wrapping to two lines before it ellipsizes.
+        Text(label, Modifier.padding(end = 12.dp), color = LocalAmbColors.current.foreground, fontSize = AmbType.body, maxLines = 1, softWrap = false)
         Text(
-            value, Modifier.widthIn(max = 340.dp), color = valueColor ?: LocalAmbColors.current.mutedForeground, fontSize = AmbType.body,
+            value, Modifier.weight(1f), color = valueColor ?: LocalAmbColors.current.mutedForeground, fontSize = AmbType.body,
             textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis,
             fontFamily = if (mono) AmbFonts.mono else AmbFonts.sans,
         )

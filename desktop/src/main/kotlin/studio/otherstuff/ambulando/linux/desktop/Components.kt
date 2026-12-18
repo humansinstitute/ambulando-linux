@@ -122,7 +122,9 @@ fun AmbButton(
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
     val (background, foreground) = when (kind) {
-        AmbButtonKind.Primary -> colors.primaryButton.copy(alpha = if (!enabled) 0.45f else if (pressed) 0.85f else 1f) to colors.primaryForeground
+        AmbButtonKind.Primary ->
+            if (enabled) colors.primaryButton.copy(alpha = if (pressed) 0.85f else 1f) to colors.primaryForeground
+            else DisabledPrimary.fill to DisabledPrimary.ink
         AmbButtonKind.Secondary, AmbButtonKind.Destructive ->
             (if (pressed) colors.selectedFill else if (hovered && enabled) colors.hoverFill else colors.muted) to
                 (if (kind == AmbButtonKind.Destructive) colors.destructive else colors.foreground)
@@ -134,7 +136,13 @@ fun AmbButton(
             .let { if (fill) it.fillMaxWidth() else it }
             .heightIn(min = if (compact) 26.dp else if (large) 44.dp else AmbMetrics.controlHeight)
             .background(background, controlShape)
-            .let { if (kind == AmbButtonKind.Secondary || kind == AmbButtonKind.Destructive) it.border(1.dp, colors.borderStrong.copy(alpha = alpha), controlShape) else it }
+            .let {
+                when {
+                    kind == AmbButtonKind.Secondary || kind == AmbButtonKind.Destructive -> it.border(1.dp, colors.borderStrong.copy(alpha = alpha), controlShape)
+                    kind == AmbButtonKind.Primary && !enabled -> it.border(1.dp, DisabledPrimary.border, controlShape)
+                    else -> it
+                }
+            }
             .focusOutline(focused)
             .hoverable(interaction, enabled)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -545,7 +553,7 @@ fun WorkspaceAvatar(label: String, size: Dp, modifier: Modifier = Modifier) {
         modifier.size(size).background(colors.primaryButton, RoundedCornerShape(AmbMetrics.radiusControl)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials(label), color = colors.primaryForeground, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(initials(label), color = colors.primaryForeground, fontSize = glyphSize(size, 0.42f), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

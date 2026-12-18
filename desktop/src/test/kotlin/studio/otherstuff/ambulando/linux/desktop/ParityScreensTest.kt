@@ -27,6 +27,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toAwtImage
 import javax.imageio.ImageIO
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -275,6 +276,22 @@ class ParityScreensTest {
         onNodeWithTag("strip").assertDoesNotExist()
         onNodeWithTag("onboarding-shell").assertExists()
         screenshot("01-signed-out-$suffix")
+
+        // Signed-out Settings: the last index row (About) is either wholly inside the index, or the index shows a
+        // scroll indicator; at the default text size every page fits without scrolling.
+        onNodeWithTag("sidebar-settings").performClick()
+        waitForTag("settings-index")
+        val index = onNodeWithTag("settings-index").fetchSemanticsNode().boundsInRoot
+        val about = onNodeWithTag("settings-pane-about").fetchSemanticsNode().boundsInRoot
+        val aboutVisible = about.top >= index.top && about.bottom <= index.bottom
+        if (textScale == 1f) assertTrue(aboutVisible, "About row clipped: $about outside $index")
+        else assertTrue(aboutVisible || exists("settings-index-scrollbar"), "About row clipped with no scroll indicator")
+        screenshot("01b-signed-out-settings-$suffix")
+        onNodeWithTag("settings-pane-about").performScrollTo().performClick()
+        waitForTag("settings-page-about")
+        screenshot("01c-signed-out-settings-about-$suffix")
+        onNodeWithTag("onboarding-back").performClick()
+        waitForTag("identity-nsec")
 
         // Validation: mismatched PINs are refused with a notice, and nothing is imported.
         onNodeWithTag("identity-nsec").performTextInput(nsec)

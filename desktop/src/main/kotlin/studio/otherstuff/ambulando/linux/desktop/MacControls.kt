@@ -129,7 +129,8 @@ fun ActionLabelButton(title: String, onClick: () -> Unit, tag: String, modifier:
     val focused by interaction.collectIsFocusedAsState()
     Row(
         modifier.heightIn(min = 32.dp)
-            .background(colors.primaryButton.copy(alpha = if (enabled) 1f else 0.45f), controlShape)
+            .background(if (enabled) colors.primaryButton else DisabledPrimary.fill, controlShape)
+            .let { if (enabled) it else it.border(1.dp, DisabledPrimary.border, controlShape) }
             .focusOutline(focused)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = title }
@@ -138,8 +139,9 @@ fun ActionLabelButton(title: String, onClick: () -> Unit, tag: String, modifier:
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(icon, null, Modifier.size(13.dp), tint = colors.primaryForeground)
-        Text(title, color = colors.primaryForeground, fontSize = AmbType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        val ink = if (enabled) colors.primaryForeground else DisabledPrimary.ink
+        Icon(icon, null, Modifier.size(13.dp), tint = ink)
+        Text(title, color = ink, fontSize = AmbType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -370,3 +372,31 @@ internal fun UnavailableIconButton(
 
 /** How strongly a disabled control's glyph shows: clearly dimmer than any working control. */
 internal const val DISABLED_ALPHA = 0.4f
+
+/**
+ * Mac `.radioGroup` button: a 14 pt circle, the chosen one filled with the accent and a white centre dot, the others
+ * on the control fill with a hairline. Grows with larger text (capped at 150 %) so it stays level with its label.
+ */
+@Composable
+internal fun MacRadio(selected: Boolean, modifier: Modifier = Modifier) {
+    val colors = LocalAmbColors.current
+    val size = 14.dp * minOf(textScale(), 1.5f)
+    Box(
+        modifier.size(size)
+            .background(if (selected) colors.primaryButton else colors.card, CircleShape)
+            .let { if (selected) it else it.border(1.dp, colors.mutedForeground.copy(alpha = 0.55f), CircleShape) },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Box(Modifier.size(size * 0.4f).background(colors.primaryForeground, CircleShape))
+    }
+}
+
+/**
+ * Mac disabled prominent button: the grey control fill, a hairline and dimmed ink, so it never reads as the enabled
+ * accent in either theme.
+ */
+internal object DisabledPrimary {
+    val fill @Composable get() = LocalAmbColors.current.muted
+    val border @Composable get() = LocalAmbColors.current.borderStrong
+    val ink @Composable get() = LocalAmbColors.current.mutedForeground
+}
